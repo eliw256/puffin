@@ -266,3 +266,23 @@ def test_cli_show_bom(example_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert {"part": "generic/resistor", "refs": ["R9"]}.items() <= next(
         line for line in data if line["refs"] == ["R9"]
     ).items()
+
+
+def test_gct_usb4105_pins_match_its_kicad_footprint() -> None:
+    """The chosen receptacle's pad numbers equal the KiCad footprint's named pads."""
+    import re
+
+    from puffin.kicad.export import find_kicad_cli
+
+    cli = find_kicad_cli()
+    if cli is None:
+        pytest.skip("KiCad not installed")
+    footprints = Path(cli).resolve().parents[1] / "SharedSupport" / "footprints"
+    name = "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal.kicad_mod"
+    path = footprints / "Connector_USB.pretty" / name
+    if not path.is_file():
+        pytest.skip("KiCad footprint library not found next to kicad-cli")
+    pads = {p for p in re.findall(r'\(pad "([^"]*)"', path.read_text()) if p}
+    part = PartLibrary().get("gct/usb4105-gf-a")
+    assert part is not None
+    assert {str(n) for pin in part.pins.values() for n in pin.numbers} == pads

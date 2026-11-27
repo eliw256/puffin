@@ -325,6 +325,8 @@ def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
                     "R_DM": "R7", "C_DP": "C5", "C_DM": "C6", "C_VBUS": "C7"}  # fmt: skip
     assert placed.nets["USB_DP"] == ["R6.2", "C5.1", "U1.GPIO20"]
     assert placed.nets["USB_DP_CONN"] == ["J1.DP", "U4.IO1", "R6.1"]
+    j1 = next(c for c in placed.components if c.ref == "J1")
+    assert (j1.part, j1.value) == ("gct/usb4105-gf-a", "USB4105-GF-A")
     assert "J1.SHIELD" in placed.nets["GND"]
     assert {c.ref for c in placed.components if c.dnp} == {"C5", "C6"}
     result = project.batch(placed.ops, dry_run=True)

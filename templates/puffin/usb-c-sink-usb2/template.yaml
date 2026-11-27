@@ -15,8 +15,9 @@
 #   - ST USBLC6-2 datasheet, Doc ID 11265 Rev 5 (24-Oct-2011): the copy JLCPCB serves for part
 #     C7519 (st.com refuses automated downloads). st.com now publishes a newer revision; check
 #     the cited figures against it when reviewing. Extract in docs/st-usblc6-2.md.
-# Not read yet: the USB PD specification (for the vSafe5V range) and the receptacle datasheet
-# (the part is not chosen).
+# Receptacle: GCT USB4105-GF-A (chosen by Eli). Its KiCad footprint's pads match the stock
+# symbol's pin numbers; GCT's drawing has not been read yet.
+# Not read yet: the USB PD specification (for the vSafe5V range) and the GCT drawing.
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -75,8 +76,13 @@ citations:
     url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
     note: "device side: I/O lines on D+ and D-, VBUS pin to the bus VBUS line, GND pin to GND, plus a capacitor from VBUS to GND (no value given); tracks to the I/O, VBUS and GND pins as short as possible"
   receptacle-ds:
-    document: "Receptacle datasheet: TODO(verify), part not chosen"
-    location: "TODO(verify): pin assignment, and shell connection if it gives one"
+    document: "GCT USB4105 drawing (receptacle chosen by Eli: USB4105-GF-A)"
+    location: "TODO(verify): pin assignment and recommended PCB layout, not yet read"
+    url: "https://gct.co/files/drawings/usb4105.pdf"
+  receptacle-footprint:
+    document: "KiCad 9.0.0 footprint library, Connector_USB.pretty"
+    location: "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal: pad names A1, A4-A9, A12, B1, B4-B9, B12, S1 x4"
+    note: "the same numbers as the stock USB_C_Receptacle_USB2.0_16P symbol; checked by script on 2026-11-26"
 parameters:
   rd:
     type: resistance
@@ -133,9 +139,11 @@ ports:
     cite: [esp-usb, esp-module-pins]
 components:
   J:
-    part: usb/usb-c-receptacle-usb2-16p
-    cite: [receptacle-ds, typec-pins, typec-shield]
-    role: USB-C receptacle (part to be chosen)
+    part: gct/usb4105-gf-a
+    value: USB4105-GF-A
+    footprint: "Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"
+    cite: [receptacle-ds, receptacle-footprint, typec-pins, typec-shield]
+    role: USB-C receptacle, GCT USB4105-GF-A
   R_CC1:
     part: generic/resistor
     value: "{rd}"
