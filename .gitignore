@@ -18,3 +18,6 @@ build/
 **/.puffin/backup/
 examples/*/fw/
 _autosave-*
+
+# Vendor datasheets are copyrighted: only paraphrased extracts are committed.
+templates/**/docs/*.pdf
