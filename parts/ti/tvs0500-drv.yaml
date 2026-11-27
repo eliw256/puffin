@@ -1,0 +1,17 @@
+# TI TVS0500, flat-clamp surge protection, DRV package (2 x 2 mm): the surge option for VBUS in
+# templates/puffin/usb-c-sink-usb2 (parameter vbus_protection: tvs0500), as listed for 5 V USB-PD
+# in TI app note SLVAF82B Rev. B, Table 8-1, p. 16.
+#
+# TODO(verify): the TVS0500 datasheet has not been read. The pins below come only from KiCad 9.0.0's
+# stock symbol Power_Protection:TVS0500DRV (IN on 4, 5, 6; GND on 1, 2, 3 and the exposed pad 7),
+# so this part carries no ratings and no footprint until the datasheet is read and cited.
+id: ti/tvs0500-drv
+kind: protection
+prefix: D
+symbol: "Power_Protection:TVS0500DRV"
+sources:
+  - "KiCad 9.0.0 symbol library, Power_Protection.kicad_sym: TVS0500DRV pins (datasheet not read)"
+  - "TI SLVAF82B Rev. B, Table 8-1, p. 16: TVS0500 for 5 V USB-PD VBUS, 9 V surge clamping, DRV 2 x 2 mm"
+pins:
+  IN: {numbers: [4, 5, 6], type: passive}
+  GND: {numbers: [1, 2, 3, 7], type: P, rail: gnd}

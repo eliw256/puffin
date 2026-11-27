@@ -1,7 +1,8 @@
 """KiCad symbol libraries: find a symbol by lib_id and embed it the way KiCad does.
 
 Libraries resolve through the project's `sym-lib-table`, then the user's global table, then the
-stock library folder next to kicad-cli. Derived symbols (`extends`) are flattened, as KiCad
+stock library folder next to kicad-cli, then Puffin's own `Puffin` library (parts/symbols), which
+holds symbols the stock libraries lack. Derived symbols (`extends`) are flattened, as KiCad
 does when it embeds a symbol into a schematic's `lib_symbols`.
 """
 
@@ -73,7 +74,17 @@ def library_paths(schematic_dir: Path) -> dict[str, Path]:
     if stock is not None:
         for library in stock.glob("*.kicad_sym"):
             found.setdefault(library.stem, library)
+    own = puffin_symbol_library()
+    if own.is_file():
+        found.setdefault("Puffin", own)
     return found
+
+
+def puffin_symbol_library() -> Path:
+    """Puffin's own symbol library: next to the bundled parts."""
+    from puffin.library.loader import bundled_parts_dir
+
+    return bundled_parts_dir() / "symbols" / "Puffin.kicad_sym"
 
 
 @dataclass

@@ -289,6 +289,66 @@ def test_gct_usb4105_pins_match_its_kicad_footprint() -> None:
     assert {str(n) for pin in part.pins.values() for n in pin.numbers} == pads
 
 
+def test_esd441_pads_match_ti_land_pattern_footprint() -> None:
+    """ESD441 DPY: pad 1 IO, pad 2 GND, on KiCad's Texas_DPY0002A footprint, whose pads are
+    0.3 x 0.5 mm at +/-0.35 mm like TI's DPY0002A land pattern."""
+    import re
+
+    from puffin.kicad.export import find_kicad_cli
+
+    cli = find_kicad_cli()
+    if cli is None:
+        pytest.skip("KiCad not installed")
+    footprints = Path(cli).resolve().parents[1] / "SharedSupport" / "footprints"
+    path = footprints / "Package_SON.pretty" / "Texas_DPY0002A_0.6x1mm_P0.65mm.kicad_mod"
+    if not path.is_file():
+        pytest.skip("KiCad footprint library not found next to kicad-cli")
+    pad = r'\(pad "(\d)" smd roundrect\s*\(at ([\d.\-]+) 0\)\s*\(size ([\d.]+) ([\d.]+)\)'
+    pads = re.findall(pad, path.read_text())
+    assert sorted(pads) == [("1", "-0.35", "0.3", "0.5"), ("2", "0.35", "0.3", "0.5")]
+    part = PartLibrary().get("ti/esd441-dpy")
+    assert part is not None
+    assert {n: p.numbers for n, p in part.pins.items()} == {"IO": [1], "GND": [2]}
+
+
+def test_esd441_ratings_carry_their_datasheet_locations(example_path: Path) -> None:
+    part = PartLibrary().get("ti/esd441-dpy")
+    assert part is not None
+    io = part.pin_ratings["IO"]
+    assert (io.standoff_v, io.breakdown_min_v) == (5.5, 6.0)
+    assert io.characteristics() == {
+        "clamp_v": 8.6, "clamp_ipp_a": 6.0, "clamp_waveform": "8/20 us", "ipp_a": 6.0,
+        "ppp_w": 45.0, "iec_contact_kv": 30.0, "iec_air_kv": 30.0, "capacitance_pf": 1.0,
+        "leakage_max_na": 50.0, "leakage_at_v": 5.5,
+    }  # fmt: skip
+    assert set(io.characteristics()) <= set(io.cites)
+    assert all("p. " in where for where in io.cites.values())
+    # on a 5.5 V rail: stand-off equals max_v, so no rating finding at all
+    project = Project.load(example_path)
+    add(project, "D9", part="ti/esd441-dpy")
+    project.batch([{"op": "connect", "net": "USBV", "endpoints": ["D9.IO"]},
+                   {"op": "connect", "net": "GND", "endpoints": ["D9.GND"]},
+                   {"op": "set_rail", "name": "usb", "nominal_v": 5.0, "max_v": 5.5,
+                    "nets": ["USBV"]}])  # fmt: skip
+    found = codes(project)
+    assert not {"rating", "rating-margin"} & set(found)
+    result = project.batch([{"op": "set_rail", "name": "usb", "nominal_v": 5.0, "max_v": 6.5,
+                             "nets": ["USBV"]}])  # fmt: skip
+    assert not result.ok and result.errors[0].code == "rating"
+
+
+def test_pin_rating_characteristics_need_citations() -> None:
+    from pydantic import ValidationError
+
+    from puffin.library.models import PinRating
+
+    with pytest.raises(ValidationError, match="clamp_v"):
+        PinRating(standoff_v=5.5, clamp_v=8.6, cite="Table 1")
+    with pytest.raises(ValidationError, match="unknown fields: clamp"):
+        PinRating(standoff_v=5.5, cite="Table 1", cites={"clamp": "p. 6"})
+    assert PinRating(standoff_v=5.5, clamp_v=8.6, cite="t", cites={"clamp_v": "p. 6"}).clamp_v
+
+
 def test_protection_pin_ratings(example_path: Path) -> None:
     project = Project.load(example_path)
     add(project, "U9", part="st/usblc6-2sc6")

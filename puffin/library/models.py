@@ -125,12 +125,50 @@ class PinRating(_PartModel):
     standoff_v: float | None = None
     breakdown_min_v: float | None = None
     cite: str
+    # Further datasheet characteristics, recorded for the engineer; rule `rating` does not use
+    # them. Each one given needs its own datasheet location in `cites` (field -> "table, page").
+    clamp_v: float | None = None  # clamping voltage at clamp_ipp_a
+    clamp_ipp_a: float | None = None  # the surge current clamp_v is given at
+    clamp_waveform: str | None = None  # e.g. "8/20 us"
+    ipp_a: float | None = None  # peak pulse current
+    ppp_w: float | None = None  # peak pulse power
+    iec_contact_kv: float | None = None  # IEC 61000-4-2 contact discharge
+    iec_air_kv: float | None = None  # IEC 61000-4-2 air-gap discharge
+    capacitance_pf: float | None = None  # line capacitance, typical
+    leakage_max_na: float | None = None  # maximum leakage at leakage_at_v
+    leakage_at_v: float | None = None
+    cites: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _something(self) -> PinRating:
         if self.standoff_v is None and self.breakdown_min_v is None:
             raise ValueError("a pin rating gives standoff_v, breakdown_min_v, or both")
+        given = {k for k in CHARACTERISTICS if getattr(self, k) is not None}
+        missing = sorted(given - set(self.cites))
+        if missing:
+            raise ValueError(f"cites needs a datasheet location for: {', '.join(missing)}")
+        unknown = sorted(set(self.cites) - set(CHARACTERISTICS) - {"standoff_v", "breakdown_min_v"})
+        if unknown:
+            raise ValueError(f"cites names unknown fields: {', '.join(unknown)}")
         return self
+
+    def characteristics(self) -> dict[str, float | str]:
+        """The characteristics given, by field name."""
+        return {k: v for k in CHARACTERISTICS if (v := getattr(self, k)) is not None}
+
+
+CHARACTERISTICS = (
+    "clamp_v",
+    "clamp_ipp_a",
+    "clamp_waveform",
+    "ipp_a",
+    "ppp_w",
+    "iec_contact_kv",
+    "iec_air_kv",
+    "capacitance_pf",
+    "leakage_max_na",
+    "leakage_at_v",
+)
 
 
 class SymbolChoice(_PartModel):
