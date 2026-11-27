@@ -284,3 +284,46 @@ def test_cli(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "verified by Eli" in capsys.readouterr().out
     assert main(["check", path]) == 0
     assert "template-unverified" not in capsys.readouterr().out
+
+
+# --- the bundled USB-C template (under review) ----------------------------------------------
+USB = "puffin/usb-c-sink-usb2"
+USB_BIND = {"DP": "U1.GPIO20", "DM": "U1.GPIO19", "VBUS": "VBUS", "GND": "GND"}
+
+
+def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
+    loaded = TemplateLibrary().get(USB)
+    assert loaded is not None
+    template = loaded.definition
+    assert template.status() == ("unverified", "never verified")
+    assert "typec-rd" in template.pending_citations and "usblc6-app" in template.pending_citations
+    assert "esp-usb" not in template.pending_citations
+
+
+def test_usb_template_is_refused_until_cited(example_path: Path) -> None:
+    result = PuffinService(example_path).propose_template(USB, "main", "USB", USB_BIND)
+    assert not result["ok"]
+    errors = [(e["code"], e["where"]) for e in result["errors"]]
+    assert errors == [("template-uncited", USB), ("template-bad-param", "params.rd_tolerance"),
+                      ("template-bad-param", "params.line_c")]  # fmt: skip
+
+
+def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
+    """Structure only: placeholder values stand in for the TODO(verify) ones."""
+    project = Project.load(example_path)
+    loaded = TemplateLibrary().get(USB)
+    assert loaded is not None
+    placed = instantiate(
+        loaded.definition, project.model, project.library, board="main", instance="USB",
+        bindings=USB_BIND, params={"rd_tolerance": "1%", "line_c": "1p"},
+        schematic_refs=("R1", "R2", "R3", "C1", "C2", "C3", "C4", "SW1"), allow_pending=True,
+    )  # fmt: skip
+    refs = {c.local: c.ref for c in placed.components}
+    assert refs == {"J": "J1", "R_CC1": "R4", "R_CC2": "R5", "U_ESD": "U4", "R_DP": "R6",
+                    "R_DM": "R7", "C_DP": "C5", "C_DM": "C6", "C_VBUS": "C7"}  # fmt: skip
+    assert placed.nets["USB_DP"] == ["R6.2", "C5.1", "U1.GPIO20"]
+    assert placed.nets["USB_DP_CONN"] == ["J1.DP", "U4.IO1", "R6.1"]
+    assert "J1.SHIELD" in placed.nets["GND"]
+    assert {c.ref for c in placed.components if c.dnp} == {"C5", "C6"}
+    result = project.batch(placed.ops, dry_run=True)
+    assert result.ok, result.errors

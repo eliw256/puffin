@@ -1,0 +1,195 @@
+# USB-C sink with USB 2.0 data into an ESP32-S3 (M5 acceptance template).
+#
+# Status: UNVERIFIED, citations incomplete. Every TODO(verify) below is a location that has not
+# been read from its source yet. The template loads so it can be reviewed, but it cannot be
+# instantiated or verified until each one is filled in from the document itself.
+#
+# Sources read so far (2026-11-26):
+#   - Espressif ESP32-S3 Hardware Design Guidelines, Schematic Checklist (USB, Power Supply)
+#     and PCB Layout Design (USB), docs.espressif.com "latest" build, source commit 192b0a3.
+#     Extract in docs/espressif-usb.md.
+#   - KiCad 9.0.0 stock symbols for the receptacle and the USBLC6-2SC6 (pin numbers only).
+# Not read yet: the ST USBLC6-2 datasheet, the USB Type-C specification, and the receptacle
+# datasheet (the part is not chosen).
+id: puffin/usb-c-sink-usb2
+version: 1
+title: USB-C sink, USB 2.0 data
+summary: >-
+  USB Type-C receptacle as a sink: Rd pull-downs on CC1 and CC2, ESD protection on D+, D- and
+  VBUS, USB 2.0 data to the ESP32-S3's USB Serial/JTAG pins through reserved series resistors
+  and capacitors, VBUS out to the power net.
+review:
+  status: unverified
+citations:
+  esp-usb:
+    document: "ESP32-S3 Hardware Design Guidelines (docs.espressif.com, latest, commit 192b0a3)"
+    location: "Schematic Checklist, section USB"
+    url: "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#usb"
+    note: "GPIO19 is D-, GPIO20 is D+; reserve series resistors (initially 22 or 33 ohm) and capacitors to ground on the USB lines, close to the chip; the capacitors may initially be unpopulated"
+  esp-usb-figure:
+    document: "ESP32-S3 Hardware Design Guidelines (docs.espressif.com, latest, commit 192b0a3)"
+    location: "Schematic Checklist, figure ESP32-S3 USB RC Schematic: capacitor values TODO(verify), the figure is an image and was not read"
+    url: "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#fig-usb-rc-schematic"
+  esp-power:
+    document: "ESP32-S3 Hardware Design Guidelines (docs.espressif.com, latest, commit 192b0a3)"
+    location: "Schematic Checklist, section Power Supply"
+    url: "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#power-supply"
+    note: "an ESD protection diode and at least 10 uF at the main power entrance"
+  esp-module-pins:
+    document: "ESP32-S3-WROOM-1 DS v1.8"
+    location: "Table 3-1, pin 13 (IO19) and pin 14 (IO20)"
+    note: "USB_D- and USB_D+; already cited per pin in parts/espressif/esp32-s3-wroom-1.yaml"
+  typec-rd:
+    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
+    location: "TODO(verify): sink Rd value and tolerance table, and the requirement for Rd on both CC pins"
+  typec-pins:
+    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
+    location: "TODO(verify): receptacle signal assignment table (A/B pins)"
+  typec-vbus:
+    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
+    location: "TODO(verify): default USB VBUS voltage range (nominal and maximum)"
+  typec-shield:
+    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
+    location: "TODO(verify): receptacle shell / shield connection"
+  usblc6-ds:
+    document: "ST USBLC6-2 datasheet (revision TODO(verify))"
+    location: "TODO(verify): SOT23-6 pin assignment"
+    url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
+  usblc6-app:
+    document: "ST USBLC6-2 datasheet (revision TODO(verify))"
+    location: "TODO(verify): USB 2.0 application circuit figure (I/O1, I/O2, VBUS and GND connections)"
+    url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
+  receptacle-ds:
+    document: "Receptacle datasheet: TODO(verify), part not chosen"
+    location: "TODO(verify): pin assignment, and shell connection if it gives one"
+parameters:
+  rd:
+    type: resistance
+    default: 5.1k
+    cite: [typec-rd]
+    description: CC pull-down (Rd) for a sink; the value is TODO(verify) from the spec table
+  rd_tolerance:
+    type: percent
+    default: TODO(verify)
+    cite: [typec-rd]
+  series_r:
+    type: resistance
+    default: 22
+    allowed: [22, 33]
+    cite: [esp-usb]
+    description: series resistor on D+ and D-, close to the chip
+  line_c:
+    type: capacitance
+    default: TODO(verify)
+    cite: [esp-usb-figure]
+    description: capacitor to ground on D+ and D-, close to the chip
+  line_c_dnp:
+    type: bool
+    default: true
+    cite: [esp-usb]
+    description: the guideline says these capacitors may initially be unpopulated
+  shield:
+    type: choice
+    default: gnd
+    allowed: [gnd, open]
+    cite: [typec-shield]
+    option_cite: {gnd: [typec-shield, receptacle-ds], open: [typec-shield, receptacle-ds]}
+    description: how the receptacle shell connects; each option needs its own cited source
+ports:
+  VBUS:
+    kind: power
+    direction: out
+    description: VBUS from the receptacle, to the board's power net
+    rail: vbus
+    nominal_v: 5.0
+    max_v: 5.5
+    cite: [typec-vbus]
+  GND: {kind: ground, description: board ground}
+  DP:
+    kind: signal
+    description: D+ into the MCU
+    requires_function: usb_serial_jtag.dp
+    must_bind: pin
+    cite: [esp-usb, esp-module-pins]
+  DM:
+    kind: signal
+    description: D- into the MCU
+    requires_function: usb_serial_jtag.dm
+    must_bind: pin
+    cite: [esp-usb, esp-module-pins]
+components:
+  J:
+    part: usb/usb-c-receptacle-usb2-16p
+    cite: [receptacle-ds, typec-pins]
+    role: USB-C receptacle (part to be chosen)
+  R_CC1:
+    part: generic/resistor
+    value: "{rd}"
+    params: {tolerance: "{rd_tolerance}"}
+    cite: [typec-rd]
+    role: CC1 pull-down (Rd)
+  R_CC2:
+    part: generic/resistor
+    value: "{rd}"
+    params: {tolerance: "{rd_tolerance}"}
+    cite: [typec-rd]
+    role: CC2 pull-down (Rd)
+  U_ESD:
+    part: st/usblc6-2sc6
+    value: USBLC6-2SC6
+    footprint: "Package_TO_SOT_SMD:SOT-23-6"
+    cite: [usblc6-ds, usblc6-app, esp-power]
+    role: ESD protection on D+, D- and VBUS
+  R_DP:
+    part: generic/resistor
+    value: "{series_r}"
+    cite: [esp-usb]
+    role: D+ series resistor, close to the chip
+  R_DM:
+    part: generic/resistor
+    value: "{series_r}"
+    cite: [esp-usb]
+    role: D- series resistor, close to the chip
+  C_DP:
+    part: generic/capacitor
+    value: "{line_c}"
+    dnp: "{line_c_dnp}"
+    cite: [esp-usb, esp-usb-figure]
+    role: D+ capacitor to ground, close to the chip (reserved)
+  C_DM:
+    part: generic/capacitor
+    value: "{line_c}"
+    dnp: "{line_c_dnp}"
+    cite: [esp-usb, esp-usb-figure]
+    role: D- capacitor to ground, close to the chip (reserved)
+  C_VBUS:
+    part: generic/capacitor
+    value: 10u
+    cite: [esp-power]
+    role: bulk capacitance at the power entrance (at least 10 uF); voltage rating to be set
+nets:
+  # Connections to the USBLC6-2SC6 follow ST's application circuit: TODO(verify) (usblc6-app).
+  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1]
+  GND:
+    - J.GND
+    - R_CC1.2
+    - R_CC2.2
+    - U_ESD.GND
+    - C_DP.2
+    - C_DM.2
+    - C_VBUS.2
+    - {pin: J.SHIELD, when: {param: shield, in: [gnd]}}
+  CC1: [J.CC1, R_CC1.1]
+  CC2: [J.CC2, R_CC2.1]
+  DP_CONN: [J.DP, U_ESD.IO1, R_DP.1]
+  DM_CONN: [J.DM, U_ESD.IO2, R_DM.1]
+  DP: [R_DP.2, C_DP.1]
+  DM: [R_DM.2, C_DM.1]
+assignments:
+  usb_serial_jtag: {dp: DP, dm: DM}
+rules:
+  - same_component: [DP, DM]
+    description: D+ and D- go to one MCU's USB Serial/JTAG pins
+notes: >-
+  SBU1 and SBU2 are left unconnected (USB 2.0 sink, no alternate mode). Regulation from VBUS to
+  3V3 is not part of this template. Footprints for the passives are left to the engineer.

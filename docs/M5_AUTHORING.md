@@ -511,3 +511,39 @@ Until then, the template can't load as cited, so it can't pass (rule b).
    the shield connection becomes a template parameter whose options each need a citation; the
    USBLC6-2SC6 connections, its VBUS pin included, follow ST's datasheet application circuit,
    cited.
+
+## As built: steps 1 to 3 (2026-11-26)
+
+- **Generic parts** live in `parts/generic/`: resistor, capacitor, capacitor-polarized, diode,
+  tvs-bidirectional. Single-row connectors `generic/connector-1x01` to `1x40` are synthesized by
+  the loader. Pin numbers were checked against the installed KiCad 9.0.0 `Device` and
+  `Connector_Generic` symbols. A part declares `parameters`, `prefix`, `symbol` and `adopt`
+  (the lib_ids it adopts).
+- **Capacitor `voltage` is optional,** not required as the sketch had it. Adopted capacitors
+  have no voltage in KiCad, and a required parameter would block every import. A missing
+  rating on a declared rail is the `rating-unknown` warning instead.
+- **Adoption board choice:**
+  - the one board of the managed parts on the same signal nets;
+  - else the same rule on power nets;
+  - else the schematic's only board;
+  - otherwise the first board, with `import-adopt-board`.
+
+  On the fixture, C1 and C3 (shared +3V3/GND decoupling) get that warning.
+- **The hidden field** is inserted after the symbol's last property, at the symbol's origin,
+  in KiCad's own indentation. An existing empty `Puffin_Part` is filled; a different non-empty
+  one is refused. kicad-cli checks three things: connectivity is identical, the field is
+  present, and the imported graph is in sync. The import and the field write apply as one
+  checkpointed transaction (`kind: import+fields`).
+- **Templates:**
+  - Port binding accepts a net name or `COMPONENT.PIN`. Port rails with voltages become
+    `set_rail` ops that list the bound net.
+  - `allow_pending` exists only for structural tests. The service never passes it.
+  - Unbound required ports, wrong pin functions, the same-component rule, bad parameters,
+    clashing names and pending citations are all reported together.
+- **USB-C template** (`templates/puffin/usb-c-sink-usb2/`) is in the repo, unverified, with 8
+  citations pending (see its header). Read so far:
+  - Espressif's guidelines: `docs/espressif-usb.md`;
+  - the KiCad stock symbols, for pin numbers.
+
+  Not yet read: the ST USBLC6-2 datasheet (fetch timed out), the Type-C spec (28 MB zip), and
+  the receptacle datasheets.

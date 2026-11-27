@@ -21,8 +21,8 @@ taken on, and mark it done here when it lands.
   directions too.
 
 ## Import
-- **Series passives as pass-through.** Detection already warns; the graph still sees two
-  half-nets.
+- ~~**Series passives as pass-through.**~~ Done in M5 for adopted passives: a managed resistor
+  joins two real nets. The warning remains for passives left unmanaged.
 
 ## Generation
 - **An error on a component touching only one board shouldn't block generating other boards.**
