@@ -8,9 +8,12 @@
 #   - Espressif ESP32-S3 Hardware Design Guidelines, Schematic Checklist (USB, Power Supply)
 #     and PCB Layout Design (USB), docs.espressif.com "latest" build, source commit 192b0a3.
 #     Extract in docs/espressif-usb.md.
+#   - USB Type-C Cable and Connector Specification Release 2.5, March 2026 (usb.org zip
+#     "USB Type-C 2.5 Release 202603", file "USB Type-C Spec R2.5 - March 2026.pdf").
+#     Extract in docs/usb-type-c.md.
 #   - KiCad 9.0.0 stock symbols for the receptacle and the USBLC6-2SC6 (pin numbers only).
-# Not read yet: the ST USBLC6-2 datasheet, the USB Type-C specification, and the receptacle
-# datasheet (the part is not chosen).
+# Not read yet: the ST USBLC6-2 datasheet (st.com refuses automated downloads), the USB PD
+# specification (for the vSafe5V range), and the receptacle datasheet (the part is not chosen).
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -40,17 +43,24 @@ citations:
     location: "Table 3-1, pin 13 (IO19) and pin 14 (IO20)"
     note: "USB_D- and USB_D+; already cited per pin in parts/espressif/esp32-s3-wroom-1.yaml"
   typec-rd:
-    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
-    location: "TODO(verify): sink Rd value and tolerance table, and the requirement for Rd on both CC pins"
+    document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
+    location: "Table 4-28 Sink CC Termination (Rd) Requirements, p. 245"
+    note: "Rd is 5.1 kOhm to GND, either +/-20% (cannot detect source power capability) or +/-10% (can detect it); the value is the total equivalent resistance into the CC pin"
+  typec-rd-both:
+    document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
+    location: "Section 4.5.2.2.3.1 Unattached.SNK State Requirements, p. 180"
+    note: "both CC1 and CC2 independently terminated to ground through Rd"
   typec-pins:
-    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
-    location: "TODO(verify): receptacle signal assignment table (A/B pins)"
+    document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
+    location: "Table 3-5 USB Type-C Receptacle Interface Pin Assignments for USB 2.0-only Support, p. 77, with its notes 2 to 5"
+    note: "A6/B6 Dp1/Dp2 and A7/B7 Dn1/Dn2 may be shorted close to the receptacle (at most 3.5 mm); SBU1/SBU2 not connected unless required; all VBUS pins bussed together, all GND pins bussed together"
   typec-vbus:
-    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
-    location: "TODO(verify): default USB VBUS voltage range (nominal and maximum)"
+    document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
+    location: "Terms, vSafe5V, p. 35 (defined by the USB PD specification: range TODO(verify) there); Section 4.8.1.2, p. 233 gives 4.75-5.5 V only for chargers with a captive cable"
   typec-shield:
-    document: "USB Type-C Cable and Connector Specification, Release 2.5 (usb.org, dated 04/08/2026)"
-    location: "TODO(verify): receptacle shell / shield connection"
+    document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
+    location: "Section 3.2.1 Interface Definition, note 11 to Figure 3-1, p. 47"
+    note: "the receptacle shell shall be connected to the PCB ground plane"
   usblc6-ds:
     document: "ST USBLC6-2 datasheet (revision TODO(verify))"
     location: "TODO(verify): SOT23-6 pin assignment"
@@ -66,12 +76,18 @@ parameters:
   rd:
     type: resistance
     default: 5.1k
+    allowed: [5.1k]
     cite: [typec-rd]
-    description: CC pull-down (Rd) for a sink; the value is TODO(verify) from the spec table
+    description: CC pull-down (Rd) for a sink
   rd_tolerance:
     type: percent
-    default: TODO(verify)
+    default: 10%
+    allowed: [10%, 20%]
     cite: [typec-rd]
+    option_cite: {10%: [typec-rd], 20%: [typec-rd]}
+    description: >-
+      +/-10% lets the sink detect the source's current advertisement, +/-20% does not; the
+      default keeps that option open
   series_r:
     type: resistance
     default: 22
@@ -88,13 +104,6 @@ parameters:
     default: true
     cite: [esp-usb]
     description: the guideline says these capacitors may initially be unpopulated
-  shield:
-    type: choice
-    default: gnd
-    allowed: [gnd, open]
-    cite: [typec-shield]
-    option_cite: {gnd: [typec-shield, receptacle-ds], open: [typec-shield, receptacle-ds]}
-    description: how the receptacle shell connects; each option needs its own cited source
 ports:
   VBUS:
     kind: power
@@ -120,19 +129,19 @@ ports:
 components:
   J:
     part: usb/usb-c-receptacle-usb2-16p
-    cite: [receptacle-ds, typec-pins]
+    cite: [receptacle-ds, typec-pins, typec-shield]
     role: USB-C receptacle (part to be chosen)
   R_CC1:
     part: generic/resistor
     value: "{rd}"
     params: {tolerance: "{rd_tolerance}"}
-    cite: [typec-rd]
+    cite: [typec-rd, typec-rd-both]
     role: CC1 pull-down (Rd)
   R_CC2:
     part: generic/resistor
     value: "{rd}"
     params: {tolerance: "{rd_tolerance}"}
-    cite: [typec-rd]
+    cite: [typec-rd, typec-rd-both]
     role: CC2 pull-down (Rd)
   U_ESD:
     part: st/usblc6-2sc6
@@ -178,7 +187,7 @@ nets:
     - C_DP.2
     - C_DM.2
     - C_VBUS.2
-    - {pin: J.SHIELD, when: {param: shield, in: [gnd]}}
+    - J.SHIELD  # shell to ground: typec-shield
   CC1: [J.CC1, R_CC1.1]
   CC2: [J.CC2, R_CC2.1]
   DP_CONN: [J.DP, U_ESD.IO1, R_DP.1]
@@ -191,5 +200,7 @@ rules:
   - same_component: [DP, DM]
     description: D+ and D- go to one MCU's USB Serial/JTAG pins
 notes: >-
-  SBU1 and SBU2 are left unconnected (USB 2.0 sink, no alternate mode). Regulation from VBUS to
+  SBU1 and SBU2 are left unconnected (Type-C Table 3-5 note 3). The receptacle part merges
+  A6/B6 into one D+ pin and A7/B7 into one D- pin, which Table 3-5 note 2 allows when the short
+  is close to the receptacle (at most 3.5 mm): a layout requirement for the engineer. Regulation from VBUS to
   3V3 is not part of this template. Footprints for the passives are left to the engineer.

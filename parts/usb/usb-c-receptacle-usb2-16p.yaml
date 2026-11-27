@@ -4,7 +4,8 @@
 # here (pin_description_cite) and checked against these numbers. The footprints of GCT
 # USB4105-xx-A, HRO TYPE-C-31-M-12 and HCTL HC-TYPE-C-16P-01A in KiCad 9.0.0's Connector_USB
 # library use exactly these pad names (A1, A4-A9, A12, B1, B4-B9, B12, S1).
-# Signal meanings: USB Type-C specification, TODO(verify) table reference.
+# Signal meanings: USB Type-C Cable and Connector Specification Release 2.5, Table 3-5 (p. 77);
+# its note 2 allows the merged D+ (A6/B6) and D- (A7/B7) pins below.
 id: usb/usb-c-receptacle-usb2-16p
 kind: connector
 prefix: J

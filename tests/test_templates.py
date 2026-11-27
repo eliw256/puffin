@@ -296,16 +296,20 @@ def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
     assert loaded is not None
     template = loaded.definition
     assert template.status() == ("unverified", "never verified")
-    assert "typec-rd" in template.pending_citations and "usblc6-app" in template.pending_citations
-    assert "esp-usb" not in template.pending_citations
+    assert template.pending_citations == [
+        "esp-usb-figure",
+        "receptacle-ds",
+        "typec-vbus",
+        "usblc6-app",
+        "usblc6-ds",
+    ]
 
 
 def test_usb_template_is_refused_until_cited(example_path: Path) -> None:
     result = PuffinService(example_path).propose_template(USB, "main", "USB", USB_BIND)
     assert not result["ok"]
     errors = [(e["code"], e["where"]) for e in result["errors"]]
-    assert errors == [("template-uncited", USB), ("template-bad-param", "params.rd_tolerance"),
-                      ("template-bad-param", "params.line_c")]  # fmt: skip
+    assert errors == [("template-uncited", USB), ("template-bad-param", "params.line_c")]
 
 
 def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
@@ -315,7 +319,7 @@ def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
     assert loaded is not None
     placed = instantiate(
         loaded.definition, project.model, project.library, board="main", instance="USB",
-        bindings=USB_BIND, params={"rd_tolerance": "1%", "line_c": "1p"},
+        bindings=USB_BIND, params={"line_c": "1p"},
         schematic_refs=("R1", "R2", "R3", "C1", "C2", "C3", "C4", "SW1"), allow_pending=True,
     )  # fmt: skip
     refs = {c.local: c.ref for c in placed.components}

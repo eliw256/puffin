@@ -547,3 +547,12 @@ Until then, the template can't load as cited, so it can't pass (rule b).
 
   Not yet read: the ST USBLC6-2 datasheet (fetch timed out), the Type-C spec (28 MB zip), and
   the receptacle datasheets.
+- **Type-C citations filled (2026-11-26)** from the Release 2.5 PDF: Rd (Table 4-28), Rd on
+  both CC pins (§4.5.2.2.3.1), the USB 2.0-only pinout (Table 3-5), and the shell (§3.2.1
+  note 11). The shield parameter is gone: the spec requires the shell on the PCB ground plane,
+  so "open" was never a compliant option. Rd tolerance is a choice between the spec's two
+  resistor options (10% or 20%); the default is 10%. Still pending:
+  - the vSafe5V range: the Type-C spec defers to USB PD;
+  - the ST datasheet: st.com refuses automated downloads;
+  - the Espressif RC figure values;
+  - the receptacle datasheet.
