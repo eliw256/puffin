@@ -1,7 +1,9 @@
 # Espressif ESP32-S3 Hardware Design Guidelines: USB-related points
 
-Source: docs.espressif.com, "latest" build (page footer "Copyright 2023 - 2026", source commit
-192b0a3), read via web fetch on 2026-11-26. Paraphrased; see the URLs for the exact text.
+Sources: docs.espressif.com, "latest" HTML build (source commit 192b0a3), read on 2026-11-26;
+and the PDF of the same guidelines, "Release master", built Nov 27, 2026 (42 pages, revision
+history up to v1.9), downloaded on 2026-11-27. The PDF's page numbers: section 1.3.2 Power Supply
+p. 5, section 1.3.13 USB pp. 18-19 (Fig. 10 on p. 19). Paraphrased.
 
 ## Schematic Checklist, USB
 https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#usb
@@ -10,8 +12,9 @@ https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp
 - Reserve series resistors on the USB traces, initial value 22 or 33 ohm, close to the chip.
 - Reserve capacitors to ground on the USB traces, close to the chip; they may initially be left
   unpopulated.
-- The figure "ESP32-S3 USB RC Schematic" shows the RC network. It is an image; its component
-  values were not read (TODO(verify)).
+- The figure "ESP32-S3 USB RC Schematic" (Fig. 10, p. 19 of the PDF below) shows series
+  resistors R13/R14 marked 22/33 on USB_DP/USB_DM at the chip side, and capacitors C32/C33 to GND
+  marked NC, with no value.
 - USB_D+ toggles at power-up; add an external pull-up if a stable initial level is needed (no
   value given).
 - The USB section gives no ESD/TVS or VBUS recommendation.

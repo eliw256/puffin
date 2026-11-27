@@ -20,6 +20,6 @@ bytes), file "USB Type-C Spec R2.5 - March 2026.pdf" (442 pages), downloaded and
     together.
 - **Section 3.2.1 Interface Definition, note 11 to Figure 3-1, p. 47.** The receptacle shell is
   connected to the PCB ground plane.
-- **VBUS range.** The Terms (p. 35) define vSafe5V by reference to the USB PD specification, which
-  has not been read. Section 4.8.1.2 (p. 233) gives 4.75 V to 5.5 V at no load, but only for
-  USB-based chargers with a captive cable.
+- **VBUS range.** The Terms (p. 35) define vSafe5V by reference to the USB PD specification; see
+  docs/usb-pd.md. (Section 4.8.1.2, p. 233, separately gives 4.75 V to 5.5 V at no load for
+  USB-based chargers with a captive cable.)

@@ -1,8 +1,7 @@
 # USB-C sink with USB 2.0 data into an ESP32-S3 (M5 acceptance template).
 #
-# Status: UNVERIFIED, citations incomplete. Every TODO(verify) below is a location that has not
-# been read from its source yet. The template loads so it can be reviewed, but it cannot be
-# instantiated or verified until each one is filled in from the document itself.
+# Status: UNVERIFIED. Every citation below has been read from its source (2026-11-26/27); none is
+# TODO(verify). It counts as verified only after Eli reviews it and runs `puffin template verify`.
 #
 # Sources read so far (2026-11-26):
 #   - Espressif ESP32-S3 Hardware Design Guidelines, Schematic Checklist (USB, Power Supply)
@@ -17,7 +16,10 @@
 #     the cited figures against it when reviewing. Extract in docs/st-usblc6-2.md.
 #   - GCT USB4105 drawing, revision B (18/12/23): the receptacle chosen by Eli, USB4105-GF-A.
 #     Extract in docs/gct-usb4105.md.
-# Not read yet: the USB PD specification (for the vSafe5V range).
+#   - Espressif guidelines as a PDF, "Release master" built Nov 27, 2026 (revision history up to
+#     v1.9), for Fig. 10 and page numbers.
+#   - USB Power Delivery Specification Release 3.3 Version 1.0 (October 16, 2026), from usb.org's
+#     USB_PD_R3.3_V1.0.zip, for the vSafe5V range. Extract in docs/usb-pd.md.
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -29,17 +31,18 @@ review:
   status: unverified
 citations:
   esp-usb:
-    document: "ESP32-S3 Hardware Design Guidelines (docs.espressif.com, latest, commit 192b0a3)"
-    location: "Schematic Checklist, section USB"
+    document: "ESP32-S3 Hardware Design Guidelines, Release master (docs.espressif.com, PDF of Nov 27, 2026)"
+    location: "Section 1.3.13 USB, pp. 18-19"
     url: "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#usb"
     note: "GPIO19 is D-, GPIO20 is D+; reserve series resistors (initially 22 or 33 ohm) and capacitors to ground on the USB lines, close to the chip; the capacitors may initially be unpopulated"
   esp-usb-figure:
-    document: "ESP32-S3 Hardware Design Guidelines (docs.espressif.com, latest, commit 192b0a3)"
-    location: "Schematic Checklist, figure ESP32-S3 USB RC Schematic: capacitor values TODO(verify), the figure is an image and was not read"
+    document: "ESP32-S3 Hardware Design Guidelines, Release master (docs.espressif.com, PDF of Nov 27, 2026)"
+    location: "Section 1.3.13 USB, Fig. 10 ESP32-S3 USB RC Schematic, p. 19"
     url: "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#fig-usb-rc-schematic"
+    note: "series resistors R13/R14 marked 22/33 on USB_DP/USB_DM at the chip side; capacitors C32/C33 to GND marked NC, with no value"
   esp-power:
-    document: "ESP32-S3 Hardware Design Guidelines (docs.espressif.com, latest, commit 192b0a3)"
-    location: "Schematic Checklist, section Power Supply"
+    document: "ESP32-S3 Hardware Design Guidelines, Release master (docs.espressif.com, PDF of Nov 27, 2026)"
+    location: "Section 1.3.2 Power Supply, p. 5"
     url: "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html#power-supply"
     note: "an ESD protection diode and at least 10 uF at the main power entrance"
   esp-module-pins:
@@ -60,7 +63,11 @@ citations:
     note: "A6/B6 Dp1/Dp2 and A7/B7 Dn1/Dn2 may be shorted close to the receptacle (at most 3.5 mm); SBU1/SBU2 not connected unless required; all VBUS pins bussed together, all GND pins bussed together"
   typec-vbus:
     document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
-    location: "Terms, vSafe5V, p. 35 (defined by the USB PD specification: range TODO(verify) there); Section 4.8.1.2, p. 233 gives 4.75-5.5 V only for chargers with a captive cable"
+    location: "Terms, vSafe5V, p. 35: defined by the USB PD specification (see pd-vsafe5v)"
+  pd-vsafe5v:
+    document: "USB Power Delivery Specification Release 3.3, Version 1.0, October 16, 2026"
+    location: "Section 4.7.3 Table 4.9 Common Source/Sink Electrical Parameters, p. 89"
+    note: "vSafe5V: 4.75 V min, 5.5 V max (the row refers to USB 2.0 and USB 3 for the allowable VBUS range)"
   typec-shield:
     document: "USB Type-C Cable and Connector Specification Release 2.5, March 2026"
     location: "Section 3.2.1 Interface Definition, note 11 to Figure 3-1, p. 47"
@@ -106,16 +113,6 @@ parameters:
     allowed: [22, 33]
     cite: [esp-usb]
     description: series resistor on D+ and D-, close to the chip
-  line_c:
-    type: capacitance
-    default: TODO(verify)
-    cite: [esp-usb-figure]
-    description: capacitor to ground on D+ and D-, close to the chip
-  line_c_dnp:
-    type: bool
-    default: true
-    cite: [esp-usb]
-    description: the guideline says these capacitors may initially be unpopulated
 ports:
   VBUS:
     kind: power
@@ -124,7 +121,7 @@ ports:
     rail: vbus
     nominal_v: 5.0
     max_v: 5.5
-    cite: [typec-vbus]
+    cite: [typec-vbus, pd-vsafe5v]
   GND: {kind: ground, description: board ground}
   DP:
     kind: signal
@@ -175,16 +172,14 @@ components:
     role: D- series resistor, close to the chip
   C_DP:
     part: generic/capacitor
-    value: "{line_c}"
-    dnp: "{line_c_dnp}"
+    dnp: true
     cite: [esp-usb, esp-usb-figure]
-    role: D+ capacitor to ground, close to the chip (reserved)
+    role: D+ capacitor to ground, close to the chip, reserved (NC in Espressif's Fig. 10, no value)
   C_DM:
     part: generic/capacitor
-    value: "{line_c}"
-    dnp: "{line_c_dnp}"
+    dnp: true
     cite: [esp-usb, esp-usb-figure]
-    role: D- capacitor to ground, close to the chip (reserved)
+    role: D- capacitor to ground, close to the chip, reserved (NC in Espressif's Fig. 10, no value)
   C_VBUS:
     part: generic/capacitor
     value: 10u

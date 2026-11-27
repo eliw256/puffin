@@ -568,3 +568,12 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   - the vSafe5V range (USB PD);
   - the Espressif RC figure values;
   - the receptacle datasheet.
+- **All USB-C template citations read (2026-11-27).**
+  - **Receptacle:** GCT's USB4105 drawing, revision B. Its pinout, shell-to-GND rule and pad
+    layout match the part file and KiCad's footprint.
+  - **D+/D- capacitors:** Espressif's Fig. 10 (PDF p. 19) marks C32/C33 NC with no value, so they
+    are reserved parts (`dnp: true`) without a value, and the `line_c` parameters are gone.
+  - **VBUS range:** USB PD R3.3 Table 4.9 (p. 89) gives vSafe5V as 4.75-5.5 V.
+  - **DNP validation:** reserved (DNP) parts no longer need a value (`param-missing` skips them).
+    They do need a footprint: `footprint-missing` now warns for them too, since a reserved part
+    exists only as its footprint.

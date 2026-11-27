@@ -39,6 +39,13 @@ RULES: dict[str, Severity] = {
 }
 
 
+_FOOTPRINT_EXAMPLES = {
+    "capacitor": "Capacitor_SMD:C_0402_1005Metric",
+    "diode": "Diode_SMD:D_SOD-123",
+    "connector": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+}
+
+
 @dataclass(frozen=True)
 class _Assignment:
     component: str
@@ -393,7 +400,8 @@ class _Validator:
                     )
                 continue
             for name, spec in part.parameters.items():
-                if spec.required and name not in given:
+                # a do-not-populate part reserves a footprint; it needs no value until fitted
+                if spec.required and name not in given and not component.dnp:
                     self.add(
                         "param-missing",
                         f"{where}.{'value' if name == 'value' else 'params.' + name}",
@@ -430,12 +438,13 @@ class _Validator:
                             str(exc),
                             f"write it like 4.7k, 100n or 16V ({found.unit})",
                         )
-            if component.footprint is None and not component.dnp:
+            if component.footprint is None:  # a reserved (DNP) part needs its footprint too
                 self.add(
                     "footprint-missing",
                     where,
                     f"{ref} ({part.id}) has no footprint",
-                    "set `footprint`, e.g. Resistor_SMD:R_0402_1005Metric",
+                    "set `footprint`, e.g. "
+                    + _FOOTPRINT_EXAMPLES.get(part.kind, "Resistor_SMD:R_0402_1005Metric"),
                 )
 
     def check_instances(self) -> None:

@@ -163,12 +163,13 @@ def test_parts_without_parameters_take_none(example_path: Path) -> None:
     assert [(e.code, e.where) for e in result.errors] == [("param-invalid", "components.U9.params")]
 
 
-def test_footprint_missing_is_a_warning_unless_dnp(example_path: Path) -> None:
+def test_footprint_missing_is_a_warning_for_fitted_and_reserved_parts(example_path: Path) -> None:
     project = Project.load(example_path)
     add(project, part="generic/resistor", value="10k")
     assert codes(project)["footprint-missing"] == ["components.C9"]
-    add(project, "R9", part="generic/resistor", value="10k", dnp=True)
-    assert codes(project)["footprint-missing"] == ["components.C9"]
+    add(project, "R9", part="generic/resistor", dnp=True)  # reserved: no value needed
+    assert codes(project)["footprint-missing"] == ["components.C9", "components.R9"]
+    assert "param-missing" not in codes(project)
 
 
 def test_rating_against_declared_rail_max(example_path: Path) -> None:
