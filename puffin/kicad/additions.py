@@ -27,6 +27,7 @@ from puffin.core import ProjectModel
 from puffin.kicad.changes import build_changes
 from puffin.kicad.export import KiCadCliError, export_netlist, find_kicad_cli
 from puffin.kicad.library import LibraryError, LibSymbol, load_symbol
+from puffin.kicad.lint import Finding, lint
 from puffin.kicad.netlist import Netlist
 from puffin.kicad.schematic import (
     Point,
@@ -66,6 +67,7 @@ class AdditionsPlan(WritebackPlan):
     on_page: bool = True
     erc_new: list[str] = field(default_factory=list)
     joined_pins: list[str] = field(default_factory=list)
+    lint: list[Finding] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         data = super().to_dict()
@@ -75,6 +77,7 @@ class AdditionsPlan(WritebackPlan):
             on_page=self.on_page,
             erc_new=self.erc_new,
             joined_pins=self.joined_pins,
+            lint=[f.to_dict() for f in self.lint],
         )
         return data
 
@@ -417,6 +420,11 @@ def plan_additions(
         plan.modified = modified.encode("utf-8")
         plan.area, plan.on_page = area, on_page
         plan.joined_pins = [j.endpoint for j in joins]
+        plan.lint = lint(modified, text, pin_nets=_pin_nets(after, library),
+                         ground_nets=_ground_nets(after, library))  # fmt: skip
+        errors = [f for f in plan.lint if f.severity == "error"]
+        if errors:
+            raise Refusal(f"layout lint found {len(errors)} error(s), first: {errors[0]}")
         plan.diff = "".join(
             difflib.unified_diff(
                 text.splitlines(keepends=True),
@@ -437,6 +445,37 @@ def plan_additions(
     except (Refusal, SchematicError, LibraryError, OSError) as exc:
         plan.reason = str(exc)
     return plan
+
+
+def _pin_nets(model: ProjectModel, library: PartLibrary) -> dict[tuple[str, str], str | None]:
+    """(ref, pad number) -> graph net, for every component pad."""
+    net_of = {e: n for n, eps in model.nets.items() for e in eps}
+    found: dict[tuple[str, str], str | None] = {}
+    for ref, component in model.components.items():
+        try:
+            part = library.get(component.part)
+        except PartLoadError:
+            continue
+        for name, pin in part.pins.items() if part else []:
+            for number in pin.numbers:
+                found[(ref, str(number))] = net_of.get(f"{ref}.{name}")
+    return found
+
+
+def _ground_nets(model: ProjectModel, library: PartLibrary) -> set[str]:
+    """Nets holding a power pin on the gnd rail."""
+    found = {"GND"}
+    for net, endpoints in model.nets.items():
+        for endpoint in endpoints:
+            ref, pin = endpoint.split(".", 1)
+            component = model.components.get(ref)
+            try:
+                part = library.get(component.part) if component else None
+            except PartLoadError:
+                part = None
+            if part is not None and pin in part.pins and part.pins[pin].rail == "gnd":
+                found.add(net)
+    return found
 
 
 def _new_refs(before: ProjectModel, after: ProjectModel, schematic: str) -> list[str]:
@@ -516,9 +555,7 @@ def _write(
                 pad_net[str(number)] = connection(net_of.get(f"{ref}.{pin_name}"))
         missing = sorted(set(symbol.pin_numbers) - set(pad_net))
         if missing:
-            raise Refusal(
-                f"{ref}: symbol {lib_id} pins {', '.join(missing)} are not in {part.id}"
-            )
+            raise Refusal(f"{ref}: symbol {lib_id} pins {', '.join(missing)} are not in {part.id}")
         parts.append(_Part(ref, part, symbol, angle, _placed_pins(symbol, angle), pad_net))
 
     for item in parts:

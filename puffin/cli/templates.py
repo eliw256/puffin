@@ -142,6 +142,11 @@ def cmd_add(
                 print(f"  {edit}")
             for violation in plan.get("erc_new", []):
                 print(f"  new ERC: {violation}")
+            for finding in plan.get("lint", []):
+                print(
+                    f"  lint {finding['severity']}[{finding['code']}] {finding['where']}: "
+                    f"{finding['message']}"
+                )
         if args.preview and proposal.get("writeback"):
             _write_preview(service, proposal, args.preview)
         _print_issues("errors:", proposal.get("errors", []) + proposal.get("introduced_errors", []))

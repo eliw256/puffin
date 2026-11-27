@@ -220,3 +220,18 @@ def test_diode_kinds_are_placed_and_verified(example_path: Path, kind: str, lib_
     assert plan.available and plan.verified, plan.reason
     assert f'(lib_id "{lib_id}")' in plan.modified.decode()
     assert f'(symbol "{lib_id}"' in plan.modified.decode()  # embedded
+
+
+def test_layout_lint_errors_block_the_write(
+    example_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from puffin.kicad import additions
+    from puffin.kicad.lint import Finding
+
+    project, before = placed(example_path)
+    monkeypatch.setattr(
+        additions, "lint", lambda *a, **k: [Finding("overlap-symbols", "R4", "R4 overlaps U1")]
+    )
+    plan = plan_additions(example_path.parent, SCH, before, project.model, project.library,  # type: ignore[arg-type]
+                          note=NOTE, verify_with=None)  # fmt: skip
+    assert not plan.available and "layout lint found 1 error(s)" in plan.reason
