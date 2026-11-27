@@ -247,7 +247,9 @@ def read_drawing(text: str, original_uuids: set[str]) -> Drawing:
                 continue
             values = at_node.atoms()
             point = (num(values[0]), num(values[1]))
-            angle = (int(D(values[2])) if len(values) > 2 else 0) + inst.angle
+            angle = ((int(D(values[2])) if len(values) > 2 else 0) + inst.angle) % 360
+            if angle in (180, 270):  # KiCad swaps left/right to keep the text readable
+                justify = [{"left": "right", "right": "left"}.get(j, j) for j in justify]
             drawing.texts.append(
                 Text(
                     f"{inst.ref} {name}",
@@ -312,6 +314,7 @@ def lint(
     *,
     pin_nets: Mapping[tuple[str, str], str | None] | None = None,
     ground_nets: Iterable[str] = ("GND",),
+    rail_nets: Iterable[str] | None = None,
 ) -> list[Finding]:
     """Findings for the items in `text` that `original` does not have."""
     drawing = read_drawing(text, uuids(original))
@@ -397,7 +400,8 @@ def lint(
                 )
             )
     if pin_nets is not None:
-        found += _decoupling(drawing, pin_nets, set(ground_nets))
+        rails = set(rail_nets) if rail_nets is not None else None
+        found += _decoupling(drawing, pin_nets, set(ground_nets), rails)
     unique = {(f.code, f.where, f.message): f for f in found}
     return sorted(unique.values(), key=lambda f: (LINT_CODES[f.code] != "error", f.code, f.where))
 
@@ -412,9 +416,13 @@ def _strictly_inside(seg: Segment, point: Point) -> bool:
 
 
 def _decoupling(
-    drawing: Drawing, pin_nets: Mapping[tuple[str, str], str | None], ground: set[str]
+    drawing: Drawing,
+    pin_nets: Mapping[tuple[str, str], str | None],
+    ground: set[str],
+    rails: set[str] | None,
 ) -> list[Finding]:
-    """A new capacitor between a net and ground sits near another part's pin on that net."""
+    """A new capacitor between a supply rail and ground (decoupling) sits near another part's
+    pin on that rail. With `rails` None, any non-ground net counts as a supply."""
     found: list[Finding] = []
     by_ref: dict[str, list[tuple[str, Point]]] = {}
     for ref, number, point, _, _, _ in drawing.pins:
@@ -427,6 +435,8 @@ def _decoupling(
         if len(nets) != 2 or len(supply) != 1 or not (nets - {supply[0]}) <= ground:
             continue
         net = supply[0]
+        if rails is not None and net not in rails:
+            continue  # a signal-line capacitor, not decoupling
         centre = ((body.box[0] + body.box[2]) / 2, (body.box[1] + body.box[3]) / 2)
         others = [
             p

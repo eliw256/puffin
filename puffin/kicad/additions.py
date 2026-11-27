@@ -17,7 +17,7 @@ import re
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -107,6 +107,11 @@ class _Part:
     nets: dict[str, str | None]  # pad number -> graph net (None: unconnected)
     box: tuple[Decimal, Decimal, Decimal, Decimal] = (D(0), D(0), D(0), D(0))
     at: Point = (D(0), D(0))
+    rank: int = 3  # signal-flow column: 0 connector, 1 protection, 2 series, 3 toward the MCU
+    chain: str = ""  # the row: the connector-side net this part hangs off
+    order: int = 0  # position of that net on the connector, top to bottom
+    side_fields: bool = False  # reference and value to the right (vertical two-pin parts)
+    fields: tuple[str, ...] = ()
 
 
 def _placed_pins(symbol: LibSymbol, angle: int) -> list[_Pin]:
@@ -192,6 +197,7 @@ class _Writer:
         dnp: bool = False,
         in_bom: bool = True,
         fields_at: Point | None = None,
+        fields_left: bool = False,
     ) -> None:
         """`fields_at`: where the visible fields stack (bottom line), above the body. Field
         angles are relative to the symbol in KiCad, so they carry the symbol's angle to read
@@ -209,9 +215,15 @@ class _Writer:
                 index = shown.index((name, value, visible))
                 base = fields_at or (x + D("2.54"), y - D("1.27"))
                 pos = (base[0], base[1] - D("2.54") * (len(shown) - 1 - index))
-                block += self._prop(
-                    name, value, pos, angle, hide=False, justify=None if fields_at else "left"
-                )
+                # KiCad draws a field at (field angle + symbol angle) and keeps it readable by
+                # swapping left and right when that total is 180 or 270 (measured with
+                # kicad-cli): pick the angle that reads horizontally and the justify that lands
+                # the text right of its anchor.
+                field_angle = 90 if angle in (90, 270) else 0
+                justify = None
+                if fields_left or not fields_at:
+                    justify = "right" if (field_angle + angle) % 360 in (180, 270) else "left"
+                block += self._prop(name, value, pos, field_angle, hide=False, justify=justify)
             else:
                 block += self._prop(name, value, at, hide=True)
         for number in dict.fromkeys(pin_numbers):
@@ -348,35 +360,177 @@ def _content_box(sch: Schematic) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     return min(xs) - D(8), min(ys) - D(8), max(xs) + D(8), max(ys) + D(8)
 
 
-def _pack(parts: list[_Part], region: tuple[Decimal, Decimal, Decimal, Decimal]) -> bool:
-    """Shelf-pack the parts into the region (origin at its top left). False if they do not fit."""
-    x0, y0, x1, y1 = region
-    x, y, row = x0, y0 + D(5), D(0)
-    for part in parts:
-        bx0, by0, bx1, by1 = part.box
-        w, h = bx1 - bx0, by1 - by0
-        if x + w > x1 and x > x0:
-            x, y, row = x0, y + row + GAP, D(0)
-        if x + w > x1 or y + h > y1:
-            return False
-        part.at = (_snap(x - bx0), _snap(y - by0))
-        x += w + GAP
-        row = max(row, h)
-    return True
+def _body(part: _Part) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    ex0, ey0, ex1, ey1 = part.symbol.extent  # library coordinates, y up
+    corners = [rotate((cx, -cy), part.angle) for cx in (ex0, ex1) for cy in (ey0, ey1)]
+    return (min(c[0] for c in corners), min(c[1] for c in corners),
+            max(c[0] for c in corners), max(c[1] for c in corners))  # fmt: skip
 
 
 def _box(part: _Part, label_of: Callable[[str | None], str | None]) -> None:
-    ex0, ey0, ex1, ey1 = part.symbol.extent  # library coordinates, y up
-    corners = [rotate((cx, -cy), part.angle) for cx in (ex0, ex1) for cy in (ey0, ey1)]
-    xs = [c[0] for c in corners]
-    ys = [c[1] for c in corners]
+    """The part's footprint on the sheet: body, pin stubs with their labels, and fields."""
+    bx0, by0, bx1, by1 = _body(part)
+    xs, ys = [bx0, bx1], [by0, by1]
     for pin in part.pins:
         name = label_of(part.nets.get(pin.number))
         reach = STUB + (_label_length(name) if name else D("2.54"))
         dx, dy = _direction(pin.outward)
-        xs += [pin.offset[0] + dx * reach]
-        ys += [pin.offset[1] + dy * reach, pin.offset[1] - D("1.5"), pin.offset[1] + D("1.5")]
-    part.box = (min(xs), min(ys) - D("7.62"), max(xs), max(ys) + D("5.08"))
+        tip = (pin.offset[0] + dx * reach, pin.offset[1] + dy * reach)
+        across = D("1.9") if name else D("1.5")  # a label's text height either side of its line
+        xs += [tip[0], pin.offset[0] - across * dy, pin.offset[0] + across * dy]
+        ys += [tip[1], pin.offset[1] - across * dx, pin.offset[1] + across * dx]
+        if dx == 0 and name:  # vertical label text is as wide as it is tall
+            xs += [pin.offset[0] - D("1.9"), pin.offset[0] + D("1.9")]
+    widest = max((len(f) for f in part.fields), default=0)
+    if part.side_fields:
+        xs.append(bx1 + D("2.54") + (D("0.95") * widest + D("0.45")) * D("1.27") + D("1.27"))
+        part.box = (min(xs), min(ys) - D("1.27"), max(xs), max(ys) + D("1.27"))
+    else:
+        part.box = (min(xs), min(ys) - D("6.35"), max(xs), max(ys) + D("1.27"))
+        half = (D("0.95") * widest + D("0.5")) * D("1.27") / 2
+        mid = (bx0 + bx1) / 2
+        part.box = (min(part.box[0], mid - half), part.box[1], max(part.box[2], mid + half),
+                    part.box[3])  # fmt: skip
+
+
+def _classify(parts: list[_Part], ground: set[str], rails: set[str]) -> None:
+    """Rank and orient parts by signal flow from the connector: connector (with its pull-downs)
+    first, then protection, then series parts, then what sits toward the MCU."""
+
+    def signal(net: str | None) -> bool:
+        return net is not None and net not in ground and net not in rails
+
+    nets_of = {p.ref: {n for n in p.nets.values() if n is not None} for p in parts}
+    connectors = [p for p in parts if p.part.kind == "connector"]
+    distance: dict[str, int] = {p.ref: 0 for p in connectors}
+    via: dict[str, str] = {}
+    net_dist: dict[str, int] = {}
+    frontier = list(connectors)
+    while frontier:  # breadth first over signal nets
+        nxt: list[_Part] = []
+        for part in frontier:
+            for net in sorted(n for n in nets_of[part.ref] if signal(n)):
+                net_dist.setdefault(net, distance[part.ref])
+                for other in parts:
+                    if other.ref not in distance and net in nets_of[other.ref]:
+                        distance[other.ref] = distance[part.ref] + 1
+                        via[other.ref] = via.get(part.ref) or net
+                        nxt.append(other)
+        frontier = nxt
+    row_of: dict[str, int] = {}
+    for connector in connectors:  # rows follow the connector's pins, top to bottom
+        for pin in sorted(connector.pins, key=lambda p: (p.offset[1], p.offset[0])):
+            pin_net = connector.nets.get(pin.number)
+            if pin_net is not None and pin_net not in ground:
+                row_of.setdefault(pin_net, len(row_of))
+    for part in parts:
+        pads = list(dict.fromkeys(part.nets))
+        nets = [part.nets[n] for n in pads]
+        two = len(set(pads)) == 2 and len(part.pins) == 2
+        grounded = two and any(n in ground for n in nets)
+        railed = two and any(n in rails for n in nets)
+        if part.part.kind == "connector":
+            part.rank = 0
+        elif grounded and distance.get(part.ref) == 1:
+            part.rank = 0  # a pull-down on a connector net stays with the connector
+        elif part.part.kind == "protection" or (grounded and railed):
+            part.rank = 1
+        elif two and all(signal(n) for n in nets):
+            part.rank = 2
+        else:
+            part.rank = 3
+        chain: str = via.get(part.ref) or next((n for n in nets if n and n in rails), "")
+        if part.part.kind == "connector":
+            chain = ""
+        part.chain = chain
+        part.order = row_of.get(chain, len(row_of) + 1)
+        if two:
+            _orient(part, ground, rails, net_dist, grounded=grounded, railed=railed)
+
+
+def _orient(part: _Part, ground: set[str], rails: set[str], net_dist: dict[str, int], *,
+            grounded: bool, railed: bool) -> None:  # fmt: skip
+    """A two-pin part: ground at the bottom, a rail at the top, signal flowing left to right."""
+
+    def score(angle: int) -> int:
+        outs = {p.number: p.outward for p in _placed_pins(part.symbol, angle)}
+        total = 0
+        for pad, net in part.nets.items():
+            way = outs.get(pad)
+            if net in ground:
+                total += 4 if way == 270 else 0
+            elif net in rails:
+                total += 2 if way == 90 else 0
+            elif grounded or railed:
+                total += 1 if way == 90 else 0
+        if not grounded and not railed:  # series: the connector side on the left
+            near = min(part.nets.items(), key=lambda kv: net_dist.get(kv[1] or "", 99))[0]
+            total += 4 if outs.get(near) == 180 else 0
+        return total
+
+    part.angle = max((0, 90, 180, 270), key=lambda a: (score(a), -a))
+    part.pins = _placed_pins(part.symbol, part.angle)
+    part.side_fields = all(p.offset[0] == 0 for p in part.pins)
+
+
+def _arrange(parts: list[_Part]) -> tuple[Decimal, Decimal]:
+    """Place parts relative to (0, 0): the connector with its pull-downs at the left, then a
+    grid of signal-flow columns (protection, then series parts) and chain rows; each chain's
+    MCU-side parts sit under its series parts, which keeps the block roughly square."""
+
+    def size(group: list[_Part]) -> tuple[Decimal, Decimal]:
+        if not group:
+            return D(0), D(0)
+        return (D(sum((p.box[2] - p.box[0] for p in group), D(0))) + GAP * (len(group) - 1),
+                max(p.box[3] - p.box[1] for p in group))  # fmt: skip
+
+    def put(group: list[_Part], x: Decimal, y: Decimal) -> None:
+        for part in group:
+            part.at = (_snap(x - part.box[0]), _snap(y - part.box[1]))
+            x += part.box[2] - part.box[0] + GAP
+
+    def by_ref(group: Iterable[_Part]) -> list[_Part]:
+        return sorted(group, key=lambda p: p.ref)
+
+    connectors = by_ref(p for p in parts if p.rank == 0 and p.part.kind == "connector")
+    pulls = sorted((p for p in parts if p.rank == 0 and p.part.kind != "connector"),
+                   key=lambda p: (p.order, p.ref))  # fmt: skip
+    y = D(0)
+    for connector in connectors:
+        put([connector], D(0), y)
+        y += connector.box[3] - connector.box[1] + GAP
+    if pulls:
+        put(pulls, D(0), y)
+    head_w = max([size([c])[0] for c in connectors] + [size(pulls)[0]])
+    rows = sorted({(p.order, p.chain) for p in parts if p.rank > 0})
+    cell = {(r, c): by_ref(p for p in parts if p.rank == c and (p.order, p.chain) == r)
+            for r in rows for c in (1, 2, 3)}  # fmt: skip
+
+    def stacked(r: tuple[int, str]) -> tuple[Decimal, Decimal]:
+        top, bottom = size(cell[(r, 2)]), size(cell[(r, 3)])
+        gap = GAP if cell[(r, 2)] and cell[(r, 3)] else D(0)
+        return max(top[0], bottom[0]), top[1] + gap + bottom[1]
+
+    width1 = max((size(cell[(r, 1)])[0] for r in rows), default=D(0))
+    x1 = head_w + GAP * 2 if (connectors or pulls) else D(0)
+    x2 = x1 + width1 + (GAP * 2 if width1 else D(0))
+    y = D(0)
+    for r in rows:
+        put(cell[(r, 1)], x1, y)
+        put(cell[(r, 2)], x2, y)
+        under = y + size(cell[(r, 2)])[1] + (GAP if cell[(r, 2)] else D(0))
+        # MCU-side parts sit under the series part, toward its right-hand (MCU) end
+        offset = max(D(0), size(cell[(r, 2)])[0] - size(cell[(r, 3)])[0])
+        put(cell[(r, 3)], x2 + offset, under)
+        y += max(size(cell[(r, 1)])[1], stacked(r)[1]) + GAP
+    xs = [p.at[0] + p.box[0] for p in parts] + [p.at[0] + p.box[2] for p in parts]
+    ys = [p.at[1] + p.box[1] for p in parts] + [p.at[1] + p.box[3] for p in parts]
+    return D(max(xs) - min(xs)), D(max(ys) - min(ys))
+
+
+def _shift(parts: list[_Part], dx: Decimal, dy: Decimal) -> None:
+    for part in parts:
+        part.at = (_snap(part.at[0] + dx), _snap(part.at[1] + dy))
 
 
 @dataclass
@@ -421,7 +575,8 @@ def plan_additions(
         plan.area, plan.on_page = area, on_page
         plan.joined_pins = [j.endpoint for j in joins]
         plan.lint = lint(modified, text, pin_nets=_pin_nets(after, library),
-                         ground_nets=_ground_nets(after, library))  # fmt: skip
+                         ground_nets=_ground_nets(after, library),
+                         rail_nets=_rail_nets(after, library, text))  # fmt: skip
         errors = [f for f in plan.lint if f.severity == "error"]
         if errors:
             raise Refusal(f"layout lint found {len(errors)} error(s), first: {errors[0]}")
@@ -476,6 +631,17 @@ def _ground_nets(model: ProjectModel, library: PartLibrary) -> set[str]:
             if part is not None and pin in part.pins and part.pins[pin].rail == "gnd":
                 found.add(net)
     return found
+
+
+def _rail_nets(model: ProjectModel, library: PartLibrary, text: str) -> set[str]:
+    """Supply nets: those drawn with power symbols in the schematic, and declared rails."""
+    powered = {
+        value
+        for block in re.findall(r'\(lib_id "power:[^"]+"\)[\s\S]*?\n\t\)\n', text)
+        for value in re.findall(r'\(property "Value" "([^"]+)"', block)[:1]
+    }
+    declared = {n for rail in model.rails.values() for n in rail.nets}
+    return (powered | declared | set(model.rails)) - _ground_nets(model, library) - {"PWR_FLAG"}
 
 
 def _new_refs(before: ProjectModel, after: ProjectModel, schematic: str) -> list[str]:
@@ -558,8 +724,16 @@ def _write(
             raise Refusal(f"{ref}: symbol {lib_id} pins {', '.join(missing)} are not in {part.id}")
         parts.append(_Part(ref, part, symbol, angle, _placed_pins(symbol, angle), pad_net))
 
+    ground = _ground_nets(after, library)
+    rails = (set(writer.power_values) | {n for r in after.rails.values() for n in r.nets}
+             | set(after.rails)) - ground  # fmt: skip
+    for item in parts:
+        component = after.components[item.ref]
+        item.fields = (item.ref, str(component.value) if component.value is not None else "")
+    _classify(parts, ground, rails)
     for item in parts:
         _box(item, lambda net: net)
+    width, height = _arrange(parts)
     page = PAPER.get(_paper(text), PAPER["A4"])
     _, _, cx1, cy1 = _content_box(sch)
     edge = D("12.7")
@@ -568,9 +742,12 @@ def _write(
         (edge + D("2.54"), cy1 + MARGIN, page[0] - edge, page[1] - edge - TITLE_BLOCK[1]),
         (edge + D("2.54"), cy1 + MARGIN, page[0] - edge - TITLE_BLOCK[0], page[1] - edge),
     ]
-    on_page = any(_pack(parts, r) for r in regions)
-    if not on_page:
-        _pack(parts, (page[0] + MARGIN, edge, page[0] + D(400), D(10_000)))
+    left = min(p.at[0] + p.box[0] for p in parts)
+    top = min(p.at[1] + p.box[1] for p in parts)
+    fits = [r for r in regions if r[2] - r[0] >= width and r[3] - r[1] >= height + D(5)]
+    on_page = bool(fits)
+    origin = (fits[0][0], fits[0][1] + D(5)) if fits else (page[0] + MARGIN, edge + D(5))
+    _shift(parts, origin[0] - left, origin[1] - top)
     area_x0 = min(p.at[0] + p.box[0] for p in parts)
     area_y0 = min(p.at[1] + p.box[1] for p in parts)
     area_x1 = max(p.at[0] + p.box[2] for p in parts)
@@ -604,10 +781,14 @@ def _write(
         props += [
             (name.capitalize(), str(v), False) for name, v in sorted(component.params.items())
         ]
-        ex0, ey0, ex1, ey1 = item.symbol.extent
-        corners = [rotate((cx, -cy), item.angle) for cx in (ex0, ex1) for cy in (ey0, ey1)]
-        top = min(c[1] for c in corners)
-        middle = (min(c[0] for c in corners) + max(c[0] for c in corners)) / 2
+        bx0, _, bx1, _ = _body(item)
+        shown = 1 + (component.value is not None)
+        if item.side_fields:
+            anchor = (_snap(x + bx1 + D("2.54"), D("1.27")),
+                      _snap(y + D("1.27") * (shown - 1) / 2 + D("0.635"), D("1.27")))  # fmt: skip
+        else:
+            anchor = (_snap(x + (bx0 + bx1) / 2, D("1.27")),
+                      _snap(y + item.box[1] + D("1.27") * 4, D("1.27")))  # fmt: skip
         writer.instance(
             item.ref,
             item.symbol.lib_id,
@@ -616,10 +797,8 @@ def _write(
             props,
             item.symbol.pin_numbers,
             dnp=component.dnp,
-            fields_at=(
-                _snap(x + middle, D("1.27")),
-                y + min(top, item.box[1] + D("7.62")) - D("1.27"),
-            ),
+            fields_at=anchor,
+            fields_left=item.side_fields,
         )
         by_point: dict[Point, list[_Pin]] = {}
         for placed_pin in item.pins:

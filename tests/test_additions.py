@@ -235,3 +235,32 @@ def test_layout_lint_errors_block_the_write(
     plan = plan_additions(example_path.parent, SCH, before, project.model, project.library,  # type: ignore[arg-type]
                           note=NOTE, verify_with=None)  # fmt: skip
     assert not plan.available and "layout lint found 1 error(s)" in plan.reason
+
+
+@needs_kicad
+def test_placement_follows_signal_flow_and_lints_clean(example_path: Path) -> None:
+    project, before = placed(example_path)
+    plan = plan_additions(example_path.parent, SCH, before, project.model, project.library,  # type: ignore[arg-type]
+                          note=NOTE, erc=False)  # fmt: skip
+    assert plan.available, plan.reason
+    assert plan.lint == []  # no errors, no warnings
+    sch = read_schematic(plan.modified.decode())
+    at = {ref: inst.at for ref, inst in sch.instances.items()}
+    # connector left, protection next, series parts after it
+    assert at["J1"][0] < at["U4"][0] < at["R6"][0]
+    assert at["J1"][0] < at["D1"][0] < at["R6"][0] and at["C7"][0] < at["R6"][0]
+    # CC pull-downs with the connector, under it
+    for ref in ("R4", "R5"):
+        assert at[ref][1] > at["J1"][1] and abs(at[ref][0] - at["J1"][0]) < 30
+    # the D+ chain's MCU-side parts sit under its series resistor
+    for ref in ("C5", "R8"):
+        assert at[ref][1] > at["R6"][1] and abs(at[ref][0] - at["R6"][0]) < 20  # under its span
+    # parts to ground stand vertical with ground at the bottom
+    for ref, gnd_pad in (("R4", "2"), ("C7", "2"), ("C5", "2")):
+        ends = {p.number: p.point for p in sch.pin_ends(ref)}
+        other = next(n for n in ends if n != gnd_pad)
+        assert ends[gnd_pad][0] == ends[other][0] and ends[gnd_pad][1] > ends[other][1], ref
+    ends = {p.number: p.point for p in sch.pin_ends("D1")}  # TVS: anode (pad 2) to ground
+    assert ends["2"][1] > ends["1"][1]
+    x0, y0, x1, y1 = plan.area  # type: ignore[misc]
+    assert (x1 - x0) / (y1 - y0) < 1.5  # roughly square, not one long row

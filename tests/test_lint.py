@@ -127,6 +127,10 @@ def test_decoupling_far() -> None:
     assert "decoupling-far" in codes(with_items(cap), pin_nets=nets)
     near = symbol_copy("C9", "Device:C", "64.77", "45.72")  # just above U1's 3V3 pin
     assert "decoupling-far" not in codes(with_items(near), pin_nets=nets)
+    # a capacitor on a signal net is a filter, not decoupling: only supply rails are judged
+    signal = {("C9", "1"): "IMU_CS", ("C9", "2"): "GND", ("U1", "17"): "IMU_CS"}
+    assert "decoupling-far" not in codes(with_items(cap), pin_nets=signal, rail_nets={"+3V3"})
+    assert "decoupling-far" in codes(with_items(cap), pin_nets=nets, rail_nets={"+3V3"})
 
 
 def test_text_box_follows_justify_and_angle() -> None:
