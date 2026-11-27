@@ -152,10 +152,19 @@ def build_server(path: Path) -> MCPServer:
         )
 
     @server.tool(annotations=READ)
-    def propose_import_kicad() -> CallToolResult:
+    def propose_import_kicad(
+        adopt_passives: Annotated[
+            bool | None,
+            Field(
+                description="adopt unmanaged passives (Device:R, Device:C, ...) as components; "
+                "default: the project's settings.adopt_passives. Adopted symbols get a hidden "
+                "Puffin_Part field in the schematic, listed in the proposal."
+            ),
+        ] = None,
+    ) -> CallToolResult:
         """Export each KiCad schematic with kicad-cli and propose the changes that bring
         puffin.yaml in line. Writes nothing; apply with apply_edit."""
-        return tool_result(service.propose_import_kicad)
+        return tool_result(lambda: service.propose_import_kicad(adopt=adopt_passives))
 
     @server.tool(annotations=WRITE)
     def apply_edit(

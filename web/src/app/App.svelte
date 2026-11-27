@@ -19,6 +19,7 @@
     boards: Record<string, { kicad_schematic?: string; firmware?: { mcu: string } }>;
     components: Record<string, { part: string; board: string; variant?: string }>;
     nets: Record<string, string[]>;
+    settings?: { adopt_passives?: boolean };
   };
   type Fingerprint = { project: string; schematics: Record<string, string | null> };
   type Review = {
@@ -61,7 +62,7 @@
   let highlight = $state<string[]>([]);
   let selectedEdge = $state<string | null>(null);
   let review = $state<Review | null>(null);
-  let importReview: { proposal: ImportProposal | null; applying: boolean; stale: boolean; error: string; base: string } | null = $state(null);
+  let importReview: { proposal: ImportProposal | null; applying: boolean; stale: boolean; error: string; base: string; adopt: boolean } | null = $state(null);
   let toast: { kind: "refused" | "info" | "error"; text: string } | null = $state(null);
   let live = $state(false);
   let busy = $state(false);
@@ -284,10 +285,11 @@
 
   // ---- KiCad import and write-back confirmation ----
 
-  async function openImport() {
-    importReview = { proposal: null, applying: false, stale: false, error: "", base: "" };
+  async function openImport(adopt: boolean | null = null) {
+    const keep = adopt ?? importReview?.adopt ?? project?.settings?.adopt_passives ?? false;
+    importReview = { proposal: null, applying: false, stale: false, error: "", base: "", adopt: keep };
     try {
-      const proposal = await api.post<ImportProposal & { base_sha256: string }>("/api/propose-import", {});
+      const proposal = await api.post<ImportProposal & { base_sha256: string }>("/api/propose-import", { adopt_passives: keep });
       if (importReview) Object.assign(importReview, { proposal, base: proposal.base_sha256 });
     } catch (err) {
       if (importReview) importReview.error = message(err);
@@ -403,7 +405,7 @@
         <div class="drift" role="alert">
           <span class="glyph" aria-hidden="true">!</span>
           <span>{drift.map((d) => d.message).join(" · ")}</span>
-          <button onclick={openImport}>Import from KiCad…</button>
+          <button onclick={() => openImport()}>Import from KiCad…</button>
         </div>
       {/if}
       {#if toast}
@@ -500,8 +502,10 @@
       applying={importReview.applying}
       stale={importReview.stale}
       error={importReview.error}
+      adopt={importReview.adopt}
+      onadopt={(value) => openImport(value)}
       onapply={applyImport}
-      onrepropose={openImport}
+      onrepropose={() => openImport()}
       onclose={() => (importReview = null)}
     />
   {/if}

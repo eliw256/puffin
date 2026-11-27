@@ -23,6 +23,7 @@ RULES: dict[str, Severity] = {
     "pin-net-conflict": Severity.ERROR,
     "rail-invalid": Severity.ERROR,
     "rating": Severity.ERROR,
+    "rating-unknown": Severity.WARNING,
     "signal-on-power-net": Severity.ERROR,
     "signals-shorted": Severity.ERROR,
     "supply-conflict": Severity.ERROR,
@@ -463,21 +464,31 @@ class _Validator:
             part = self.parts.get(ref)
             if part is None:
                 continue
+            worst: tuple[float, str, str] | None = None
+            for pin in part.pins:
+                net = net_of.get(f"{ref}.{pin}")
+                for rail_name in self.net_rails(net) if net else {}:
+                    rail = self.project.rails.get(rail_name)
+                    if rail is not None and (worst is None or rail.max_v > worst[0]):
+                        worst = (rail.max_v, rail_name, net or "")
             for name, spec in part.parameters.items():
+                if not spec.rating:
+                    continue
                 raw = component.value if name == "value" else component.params.get(name)
-                if not spec.rating or raw is None:
+                if raw is None:
+                    if worst is not None and component.dnp is False and name == "voltage":
+                        self.add(
+                            "rating-unknown",
+                            f"components.{ref}.params.{name}",
+                            f"{ref} has no {name} rating, so it is not checked against rail "
+                            f"{worst[1]} (max {worst[0]:g} V)",
+                            f"set params.{name}, e.g. 16V",
+                        )
                     continue
                 try:
                     rating = parse_quantity(raw, "V")
                 except ValueError:
                     continue  # reported by check_parameters
-                worst: tuple[float, str, str] | None = None
-                for pin in part.pins:
-                    net = net_of.get(f"{ref}.{pin}")
-                    for rail_name in self.net_rails(net) if net else {}:
-                        rail = self.project.rails.get(rail_name)
-                        if rail is not None and (worst is None or rail.max_v > worst[0]):
-                            worst = (rail.max_v, rail_name, net or "")
                 if worst is not None and float(rating) < worst[0]:
                     max_v, rail_name, net = worst
                     self.add(

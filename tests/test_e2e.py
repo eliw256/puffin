@@ -356,3 +356,23 @@ def test_loading_the_ui_requests_nothing_that_fails(page: playwright.Page, ui: U
     # browsers fetch /favicon.ico unless the page names an icon; ours is inline
     href = page.locator('link[rel="icon"]').get_attribute("href")
     assert href and href.startswith("data:image/svg+xml,")
+
+
+@needs_kicad
+def test_import_review_adopts_passives(page: playwright.Page, ui: UI) -> None:
+    open_ui(page, ui)
+    schematic = ui.root / "hw/robot/robot.kicad_sch"
+    schematic.write_bytes(schematic.read_bytes() + b"\n")  # a save in KiCad, no real change
+    drift = page.locator(".drift")
+    playwright.expect(drift).to_be_visible(timeout=8000)
+    drift.get_by_role("button", name="Import from KiCad…").click()
+    importer = page.locator('aside[aria-label="Review KiCad import"]')
+    adopt = importer.get_by_label("Adopt passives (resistors, capacitors, diodes, connectors)")
+    playwright.expect(adopt).to_be_visible(timeout=30000)
+    adopt.check()
+    playwright.expect(importer.locator(".adopted li")).to_have_count(7, timeout=30000)
+    playwright.expect(importer).to_contain_text("R2 Device:R → generic/resistor on main")
+    playwright.expect(importer).to_contain_text("(hidden fields, verified)")
+    importer.get_by_role("button", name="Apply import").click()
+    playwright.expect(importer).to_be_hidden(timeout=30000)
+    assert schematic.read_text().count('(property "Puffin_Part" "generic/') == 7

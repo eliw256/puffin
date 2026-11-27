@@ -25,6 +25,7 @@ from puffin.generators.writer import apply_writes, plan_writes
 from puffin.kicad import NetlistError, checkpoint, read_netlist
 from puffin.kicad.changes import build_changes
 from puffin.kicad.export import KiCadCliError, export_netlist
+from puffin.kicad.fields import plan_fields
 from puffin.kicad.mapping import map_pin
 from puffin.kicad.netlist import Node
 from puffin.kicad.schematic import SchematicError, read_schematic, symbol_graphics
@@ -570,7 +571,10 @@ class PuffinService:
                     f"{schematic}, then run `puffin import kicad`")  # fmt: skip
         return Issue(warning.severity, warning.code, warning.where, warning.message, hint)
 
-    def propose_import_kicad(self) -> dict[str, Any]:
+    def propose_import_kicad(self, adopt: bool | None = None) -> dict[str, Any]:
+        """Propose the KiCad import. `adopt` (default: settings.adopt_passives) adopts
+        unmanaged passives; their symbols get a hidden Puffin_Part field, written with the
+        import and verified by kicad-cli (the one sanctioned edit to existing symbols)."""
         project = self.project()
         names = schematics(project.model)
         if not names:
@@ -601,24 +605,44 @@ class PuffinService:
                     str(exc),
                     "install KiCad 8+ or set PUFFIN_KICAD_CLI to its kicad-cli",
                 ) from exc
-            change_sets.append(build_changes(project.model, project.library, netlist, name))
+            change_sets.append(
+                build_changes(project.model, project.library, netlist, name, adopt=adopt)
+            )
         ops = [op.to_dict() for changes in change_sets for op in changes.ops]
         import_errors = [issue for changes in change_sets for issue in changes.errors]
         preview = self._preview(project, ops, from_kicad=True)
         result = preview["result"]
         introduced = import_errors + ([] if result.ok else result.errors)
+        plans: list[WritebackPlan] = []
+        if not introduced:
+            for changes in change_sets:
+                if changes.adopted:
+                    plan = plan_fields(self.root, changes.schematic, changes.adopted,
+                                       after=(preview["model"], project.library))  # fmt: skip
+                    plans.append(plan)
+                    if not plan.available:
+                        introduced.append(Issue(
+                            MCP_CODES["writeback-unavailable"], "writeback-unavailable",
+                            changes.schematic, f"cannot mark adopted symbols: {plan.reason}",
+                            "fix that, or import without adopting passives",
+                        ))  # fmt: skip
         base = sha256(project.dumps())
         proposal_id = None
+        kind = "import+fields" if plans else "import"
         if not introduced:
-            proposal_id = self._proposal_id("import", base, ops, json.dumps(hashes, sort_keys=True))
+            extra = json.dumps({"sch": hashes, "fields": [p.original_sha256 for p in plans]},
+                               sort_keys=True)  # fmt: skip
+            proposal_id = self._proposal_id(kind, base, ops, extra)
             summary = [Op.from_dict(op).label for op in ops] or ["record KiCad sync (in sync)"]
-            self._register(Proposal(proposal_id, "import", ops, base, summary, hashes))
+            summary += [f"{p.schematic}: {edit}" for p in plans for edit in p.edits]
+            self._register(Proposal(proposal_id, kind, ops, base, summary, hashes, plans))
         return {
             "ok": not introduced,
             "proposal_id": proposal_id,
             "base_sha256": base,
             "in_sync": not ops and not import_errors,
             "schematics": [changes.to_dict() for changes in change_sets],
+            "fields": [plan.to_dict() | {"edits": plan.edits} for plan in plans],
             "diff": preview["diff"],
             "introduced_errors": issues_json(introduced),
             "generated": preview["generated"],
@@ -659,7 +683,7 @@ class PuffinService:
         if proposal.writeback:
             result = self._apply_with_writeback(project, proposal)
         else:
-            result = project.batch(proposal.ops, from_kicad=proposal.kind == "import")
+            result = project.batch(proposal.ops, from_kicad=proposal.kind.startswith("import"))
             if not result.ok:  # cannot happen for an unchanged file; kept as a guard
                 return {"ok": False, "applied": False, "errors": issues_json(result.errors)}
             if proposal.ops:
@@ -690,11 +714,11 @@ class PuffinService:
         try:
             for plan in proposal.writeback:
                 atomic_write(self.root / plan.schematic, plan.modified)
-            result = project.batch(proposal.ops)
+            result = project.batch(proposal.ops, from_kicad=proposal.kind.startswith("import"))
             if not result.ok:
                 raise RuntimeError("the edit no longer validates")
             project.save()
-            for name in schematics_touched:
+            for name in sorted(set(schematics_touched) | set(proposal.schematic_hashes)):
                 record_sync(self.root, name, project.model)
             checkpoint.bump(self.root)
         except Exception:

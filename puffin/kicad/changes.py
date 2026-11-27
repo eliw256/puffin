@@ -17,6 +17,7 @@ from puffin.kicad.netlist import Net, Netlist, NetlistComponent
 from puffin.library import PartDefinition, PartLibrary, PartLoadError
 
 IMPORT_CODES: dict[str, Severity] = {
+    "import-adopt-board": Severity.WARNING,
     "import-duplicate-net": Severity.ERROR,
     "import-foreign-component": Severity.ERROR,
     "import-missing-board": Severity.ERROR,
@@ -42,6 +43,18 @@ class ComponentChange:
     part: str
     board: str
     variant: str | None
+
+
+@dataclass(frozen=True)
+class Adoption:
+    """An unmanaged passive adopted as a component; its symbol gets a hidden Puffin_Part."""
+
+    ref: str
+    libpart: str
+    part: str
+    board: str
+    value: str | None
+    footprint: str | None
 
 
 @dataclass(frozen=True)
@@ -98,6 +111,8 @@ class ChangeSet:
     warnings: list[Issue] = field(default_factory=list)
     errors: list[Issue] = field(default_factory=list)
     unmanaged: dict[str, int] = field(default_factory=dict)
+    adoptable: dict[str, int] = field(default_factory=dict)  # unmanaged, could be adopted
+    adopted: list[Adoption] = field(default_factory=list)
     ops: list[Op] = field(default_factory=list)
 
     @property
@@ -126,6 +141,8 @@ class ChangeSet:
             "warnings": [i.to_dict() for i in self.warnings],
             "errors": [i.to_dict() for i in self.errors],
             "unmanaged": dict(sorted(self.unmanaged.items())),
+            "adoptable": dict(sorted(self.adoptable.items())),
+            "adopted": [vars(a) for a in self.adopted],
             "ops": [op.to_dict() for op in self.ops],
         }
 
@@ -145,20 +162,33 @@ def import_net_name(net: Net, endpoints: frozenset[str]) -> str:
 
 
 def build_changes(
-    model: ProjectModel, library: PartLibrary, netlist: Netlist, schematic: str
+    model: ProjectModel,
+    library: PartLibrary,
+    netlist: Netlist,
+    schematic: str,
+    *,
+    adopt: bool | None = None,
 ) -> ChangeSet:
     """The change set for importing `netlist`, exported from `schematic`.
 
     `schematic` is the `kicad_schematic` string of the boards it covers. Only components
-    on those boards can be added, updated or removed by this import.
+    on those boards can be added, updated or removed by this import. `adopt` (default: the
+    project's `settings.adopt_passives`) adopts unmanaged passives as components.
     """
-    return _Builder(model, library, netlist, schematic).build()
+    adopting = model.settings.adopt_passives if adopt is None else adopt
+    return _Builder(model, library, netlist, schematic, adopting).build()
 
 
 class _Builder:
     def __init__(
-        self, model: ProjectModel, library: PartLibrary, netlist: Netlist, schematic: str
+        self,
+        model: ProjectModel,
+        library: PartLibrary,
+        netlist: Netlist,
+        schematic: str,
+        adopt: bool = False,
     ) -> None:
+        self.adopt = adopt
         self.model = model
         self.library = library
         self.netlist = netlist
@@ -184,12 +214,23 @@ class _Builder:
 
     def _components(self) -> None:
         unmanaged: Counter[str] = Counter()
+        adoptable: Counter[str] = Counter()
         for ref in sorted(self.netlist.components):
             comp = self.netlist.components[ref]
             part_id = comp.puffin("Puffin_Part")
             existing = self.model.components.get(ref)
             if part_id is None and existing is None:
+                adopted = self.library.adopted_part(comp.libpart) if comp.libpart else None
+                if adopted is not None and self.adopt:
+                    board = comp.puffin("Puffin_Board") or self._adoption_board(ref)
+                    if self._component(comp, adopted, None, board) and board is not None:
+                        self.changes.adopted.append(
+                            Adoption(ref, comp.libpart, adopted, board, comp.value, comp.footprint)
+                        )
+                    continue
                 unmanaged[comp.libpart or "(no library part)"] += 1
+                if adopted is not None:
+                    adoptable[comp.libpart] += 1
                 continue
             if existing is not None and ref not in self.owned:
                 self.changes.errors.append(
@@ -217,11 +258,49 @@ class _Builder:
                 )
             self._component(comp, part_id, existing)
         self.changes.unmanaged = dict(sorted(unmanaged.items()))
+        self.changes.adoptable = dict(sorted(adoptable.items()))
 
         for ref in sorted(self.owned - set(self.netlist.components)):
             self.changes.components_removed.append(ref)
 
-    def _component(self, comp: NetlistComponent, part_id: str, existing: Any) -> None:
+    def _adoption_board(self, ref: str) -> str | None:
+        """The board an adopted passive joins: the one board of the managed parts it shares
+        signal nets with, else power nets, else the only board on this schematic. Several
+        candidates pick the first in project order, with a warning to set Puffin_Board."""
+        known = {r: c.board for r, c in self.model.components.items() if c.board in self.boards}
+        for r, c in self.netlist.components.items():
+            board = c.puffin("Puffin_Board")
+            if board in self.boards and c.puffin("Puffin_Part"):
+                known.setdefault(r, board)
+        signal: set[str] = set()
+        power: set[str] = set()
+        for net in self.netlist.nets:
+            if net.kind == "unconnected" or all(n.ref != ref for n in net.nodes):
+                continue
+            target = power if any(n.pintype in POWER_PIN_TYPES for n in net.nodes) else signal
+            target.update(known[n.ref] for n in net.nodes if n.ref in known)
+        order = [b for b in self.model.boards if b in self.boards]
+        for candidates in (signal, power, set(order) if len(order) == 1 else set()):
+            if len(candidates) == 1:
+                return next(iter(candidates))
+            if candidates:
+                choice = next(b for b in order if b in candidates)
+                self.changes.warnings.append(
+                    _issue(
+                        "import-adopt-board",
+                        ref,
+                        f"{ref} connects to parts on boards {', '.join(sorted(candidates))}; "
+                        f"adopted onto {choice}",
+                        f"add a Puffin_Board field to {ref} in KiCad to choose its board",
+                    )
+                )
+                return choice
+        return None
+
+    def _component(
+        self, comp: NetlistComponent, part_id: str, existing: Any, default_board: str | None = None
+    ) -> bool:
+        """Manage `comp` as `part_id`. False (with an error recorded) if it cannot be."""
         ref = comp.ref
         try:
             part = self.library.get(part_id)
@@ -236,8 +315,10 @@ class _Builder:
                     "fix the Puffin_Part field or add the part definition",
                 )
             )
-            return
-        board = comp.puffin("Puffin_Board") or (existing.board if existing else None)
+            return False
+        board = (
+            comp.puffin("Puffin_Board") or (existing.board if existing else None) or default_board
+        )
         if board is None:
             self.changes.errors.append(
                 _issue(
@@ -248,7 +329,7 @@ class _Builder:
                     + ", ".join(sorted(self.boards)),
                 )
             )
-            return
+            return False
         if board not in self.boards:
             self.changes.errors.append(
                 _issue(
@@ -258,10 +339,11 @@ class _Builder:
                     "boards on this schematic: " + ", ".join(sorted(self.boards)),
                 )
             )
-            return
+            return False
         # An absent (or empty) Puffin_Variant keeps the graph's variant.
         variant = comp.puffin("Puffin_Variant") or (existing.variant if existing else None)
         self.managed[ref] = part
+        fields = self._fields(comp, part, existing)
         if existing is None:
             self.changes.components_added.append(ComponentChange(ref, part_id, board, variant))
         else:
@@ -269,18 +351,60 @@ class _Builder:
                 ("part", existing.part, part_id),
                 ("board", existing.board, board),
                 ("variant", existing.variant, variant),
+                ("value", _text(existing.value), _text(fields.get("value"))),
+                ("footprint", existing.footprint, fields.get("footprint")),
+                ("dnp", _text(existing.dnp or None), _text(fields.get("dnp") or None)),
+                ("params", _text(existing.params or None), _text(fields.get("params") or None)),
             ):
                 if old != new:
                     self.changes.components_updated.append(FieldChange(ref, name, old, new))
-        if existing is None or (existing.part, existing.board, existing.variant) != (
-            part_id,
-            board,
-            variant,
-        ):
+        current = (
+            None
+            if existing is None
+            else (existing.part, existing.board, existing.variant,
+                  existing.value, existing.footprint, existing.dnp, existing.params)
+        )  # fmt: skip
+        wanted = (part_id, board, variant, fields.get("value"), fields.get("footprint"),
+                  bool(fields.get("dnp")), fields.get("params") or {})  # fmt: skip
+        if current != wanted:
             self.changes.ops.append(
                 Op("set_component", {"ref": ref, "part": part_id, "board": board,
-                                     "variant": variant})
+                                     "variant": variant, **fields})
             )  # fmt: skip
+        return True
+
+    @staticmethod
+    def _fields(comp: NetlistComponent, part: PartDefinition, existing: Any) -> dict[str, Any]:
+        """Optional component fields after import. Generic parts (those with parameters) take
+        value, footprint and DNP from KiCad, and any parameter KiCad has a field for (a
+        `Voltage` field sets `params.voltage`); other parameters stay as the graph has them.
+        Other parts keep the graph's fields: KiCad's Value of an MCU is not a parameter."""
+        kept: dict[str, Any] = {}
+        if existing is not None:
+            for name in ("value", "footprint"):
+                if getattr(existing, name) is not None:
+                    kept[name] = getattr(existing, name)
+            if existing.params:
+                kept["params"] = dict(existing.params)
+            if existing.dnp:
+                kept["dnp"] = True
+        if not part.parameters:
+            return kept
+        result = {k: v for k, v in kept.items() if k == "params"}
+        if comp.value is not None and comp.value != "~" and "value" in part.parameters:
+            result["value"] = comp.value
+        if comp.footprint is not None:
+            result["footprint"] = comp.footprint
+        if comp.dnp:
+            result["dnp"] = True
+        lowered = {name.lower(): text for name, text in comp.fields.items() if text.strip()}
+        params = dict(result.get("params", {}))
+        for name in part.parameters:
+            if name != "value" and name.lower() in lowered:
+                params[name] = lowered[name.lower()].strip()
+        if params:
+            result["params"] = dict(sorted(params.items()))
+        return result
 
     # --- nets -------------------------------------------------------------------------
 
@@ -501,6 +625,15 @@ class _Builder:
                     "Puffin treats each side as its own net until pass-through lands in v1",
                 )
             )
+
+
+def _text(value: Any) -> str | None:
+    """A field value as review text; None stays None."""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return ", ".join(f"{k}={v}" for k, v in sorted(value.items()))
+    return str(value)
 
 
 def _replace_in_place(current: list[str], old: frozenset[str], new: frozenset[str]) -> list[str]:

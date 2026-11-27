@@ -12,6 +12,8 @@
     ambiguous: { component: string; peripheral: string; signal: string; pin: string; reason: string }[];
     warnings: Issue[];
     unmanaged: Record<string, number>;
+    adoptable: Record<string, number>;
+    adopted: { ref: string; libpart: string; part: string; board: string; value: string | null; footprint: string | null }[];
   };
   export type ImportProposal = {
     ok: boolean;
@@ -21,6 +23,7 @@
     diff: string;
     introduced_errors: Issue[];
     generated: { board: string; path: string; diff: string }[];
+    fields: { schematic: string; diff: string; edits: string[]; verified: boolean }[];
   };
 
   type Props = {
@@ -28,11 +31,16 @@
     applying?: boolean;
     stale?: boolean;
     error?: string;
+    adopt?: boolean;
+    onadopt?: (adopt: boolean) => void;
     onapply: () => void;
     onrepropose: () => void;
     onclose: () => void;
   };
-  let { proposal, applying = false, stale = false, error = "", onapply, onrepropose, onclose }: Props = $props();
+  let { proposal, applying = false, stale = false, error = "", adopt = false, onadopt, onapply, onrepropose, onclose }: Props = $props();
+  const canAdopt = $derived(
+    adopt || (proposal?.schematics.some((s) => Object.keys(s.adoptable ?? {}).length > 0) ?? false),
+  );
 </script>
 
 <div class="scrim" role="presentation" onclick={onclose}></div>
@@ -50,6 +58,12 @@
       </div>
     {/if}
     {#if error}<p class="error-box" role="alert">{error}</p>{/if}
+    {#if canAdopt && onadopt}
+      <label class="adopt">
+        <input type="checkbox" checked={adopt} onchange={(e) => onadopt(e.currentTarget.checked)} />
+        Adopt passives (resistors, capacitors, diodes, connectors) as components
+      </label>
+    {/if}
     {#if !proposal}
       <p class="status" role="status"><span class="spinner" aria-hidden="true"></span> Exporting the netlist with kicad-cli…</p>
     {:else if proposal.in_sync}
@@ -57,6 +71,15 @@
     {:else}
       {#each proposal.schematics as set (set.schematic)}
         <h3 class="mono">{set.schematic}</h3>
+        {#if set.adopted?.length}
+          <h4>Adopted passives</h4>
+          <p class="note">Each symbol gets a hidden Puffin_Part field. Nothing visible changes; kicad-cli verifies connectivity is identical.</p>
+          <ul class="adopted">
+            {#each set.adopted as a (a.ref)}
+              <li class="mono">{a.ref} {a.libpart} → {a.part} on {a.board}, value {a.value ?? "–"}{a.footprint ? `, ${a.footprint}` : ""}</li>
+            {/each}
+          </ul>
+        {/if}
         {#if set.components.added.length || set.components.removed.length || set.components.updated.length}
           <h4>Components</h4>
           <ul>
@@ -103,6 +126,7 @@
         {/if}
       {/each}
       <Diff title="puffin.yaml" text={proposal.diff} />
+      {#each proposal.fields ?? [] as f (f.schematic)}<Diff title="{f.schematic} (hidden fields, verified)" text={f.diff} />{/each}
       {#each proposal.generated as file (file.path)}<Diff title="{file.path} (generated)" text={file.diff} />{/each}
     {/if}
     {#if proposal?.introduced_errors.length}
@@ -122,6 +146,18 @@
 </aside>
 
 <style>
+  .adopt {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 4px 0 12px;
+    color: var(--cream);
+  }
+  .note {
+    color: var(--bone);
+    font-size: 12.5px;
+    margin: 0 0 6px;
+  }
   .scrim {
     position: fixed;
     inset: 0;

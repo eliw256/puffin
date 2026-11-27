@@ -115,16 +115,25 @@ def test_a_complete_passive_is_clean(example_path: Path) -> None:
 
 def test_param_missing(example_path: Path) -> None:
     project = Project.load(example_path)
-    project.batch([{"op": "add_component", "ref": "C9", "board": "main", **CAP}])
-    # rejected: the batch would introduce errors
-    assert "C9" not in project.model.components
-    result = project.batch(
-        [{"op": "add_component", "ref": "C9", "board": "main", "value": "1u", **CAP}]
-    )
+    result = project.batch([{"op": "add_component", "ref": "C9", "board": "main", **CAP}])
     assert not result.ok
+    assert [(e.code, e.where) for e in result.errors] == [("param-missing", "components.C9.value")]
+    result = project.batch(
+        [{"op": "add_component", "ref": "D9", "board": "main", "part": "generic/diode",
+          "value": "1N4148W", "footprint": "D_SOD-123"}]
+    )  # fmt: skip
     assert [(e.code, e.where) for e in result.errors] == [
-        ("param-missing", "components.C9.params.voltage")
+        ("param-missing", "components.D9.params.kind")
     ]
+
+
+def test_rating_unknown_warns_only_on_declared_rails(example_path: Path) -> None:
+    project = Project.load(example_path)
+    add(project, value="100n", **CAP)
+    project.batch([{"op": "connect", "net": "+3V3", "endpoints": ["C9.1"]}])
+    assert "rating-unknown" not in codes(project)  # +3V3's rail has no declared voltage
+    project.batch([{"op": "set_rail", "name": "3v3", "nominal_v": 3.3, "max_v": 3.6}])
+    assert codes(project)["rating-unknown"] == ["components.C9.params.voltage"]
 
 
 @pytest.mark.parametrize(

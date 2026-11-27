@@ -10,7 +10,7 @@ sources:
   - "KiCad 9.0.0 symbol library, Device.kicad_sym: Device:C_Polarized pins 1, 2 (passive)"
 parameters:
   value: {unit: F, required: true, description: capacitance}
-  voltage: {unit: V, required: true, rating: true, description: rated voltage}
+  voltage: {unit: V, rating: true, description: rated voltage; absent on a declared rail warns}
   dielectric: {allowed: [tantalum, electrolytic, polymer]}
   tolerance: {unit: "%"}
 pins:

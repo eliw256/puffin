@@ -30,6 +30,9 @@ class NetlistComponent:
     ref: str
     libpart: str  # "lib:part", e.g. "Device:R"; "part" alone when the lib is blank
     fields: dict[str, str] = field(default_factory=dict)
+    value: str | None = None  # the Value field; None when empty
+    footprint: str | None = None  # None when the symbol has no footprint
+    dnp: bool = False  # KiCad writes (property (name "dnp")) for a do-not-populate symbol
 
     def puffin(self, name: str) -> str | None:
         """A Puffin_* field's value, with empty or whitespace-only treated as absent."""
@@ -74,7 +77,15 @@ def read_netlist(text: str) -> Netlist:
         ref = value(comp, "ref")
         if ref is None:
             raise NetlistError("component without a (ref ...)")
-        components[ref] = NetlistComponent(ref, _libpart(comp), _fields(comp))
+        properties = {value(p, "name") for p in children(comp, "property")}
+        components[ref] = NetlistComponent(
+            ref,
+            _libpart(comp),
+            _fields(comp),
+            value(comp, "value") or None,
+            value(comp, "footprint") or None,
+            "dnp" in properties,
+        )
 
     nets: list[Net] = []
     for net in children(_section(root, "nets"), "net"):

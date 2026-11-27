@@ -189,8 +189,10 @@ def create_app(project: Path, token: str, port: int) -> ASGIApp:
                                 "send {\"ops\": [...]}"), 400)  # fmt: skip
         return await run(service.propose_edit, ops, bool(data.get("writeback")))
 
-    async def propose_import(_: Request) -> Response:
-        return await run(service.propose_import_kicad)
+    async def propose_import(request: Request) -> Response:
+        data = await body(request)
+        adopt = data.get("adopt_passives")
+        return await run(service.propose_import_kicad, adopt if isinstance(adopt, bool) else None)
 
     async def propose_undo(request: Request) -> Response:
         return await run(service.propose_undo, bool((await body(request)).get("writeback")))

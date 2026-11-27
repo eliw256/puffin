@@ -191,13 +191,17 @@ CASES: dict[str, tuple[Mutator, Mutator]] = {
         lambda d: d["nets"]["VCC"].append("U1.GND"),
     ),
     "firmware-mcu-board": (move_firmware_to_b, lambda d: d["components"]["U1"].update(board="b")),
-    "param-missing": (cap(), chain(cap(), lambda d: d["components"]["C1"].pop("params"))),
+    "param-missing": (cap(), chain(cap(), lambda d: d["components"]["C1"].pop("value"))),
     "param-invalid": (cap("4.7u"), cap("4.7 furlongs")),
     "footprint-missing": (
         chain(cap(), without("footprint"), lambda d: d["components"]["C1"].update(dnp=True)),
         chain(cap(), without("footprint")),
     ),
     "rating": (chain(cap(voltage="4V"), rail(3.6)), chain(cap(voltage="3.3V"), rail(3.6))),
+    "rating-unknown": (
+        chain(cap(), lambda d: d["components"]["C1"].pop("params")),
+        chain(cap(), lambda d: d["components"]["C1"].pop("params"), rail(3.6)),
+    ),
     "rail-invalid": (rail(3.3), rail(3.0)),
     "unused-override": (
         chain(use("GPIO0"), override("U1.GPIO0", "strapping")),
