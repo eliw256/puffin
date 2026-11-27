@@ -618,3 +618,25 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   PNG step rewrites the size in pixels.
 - **Not yet:** template stored layouts (`layout.kicad_sch` translation), layout lint and
   convention rules (step 5), MCP tools (step 6), UI (step 7).
+
+## As built: step 5 and placement (2026-11-27, unattended run)
+
+- **Lint** (`puffin/kicad/lint.py`) judges only new items: those whose uuid is not in the
+  original file.
+  - Errors, which block write-back: `overlap-symbols`, `overlap-text`, `text-on-body`.
+  - Warnings: `text-on-wire`, `wire-through-pin`, `off-grid` (1.27 mm), `power-orientation`,
+    `pin-side` (input and output pins only), `decoupling-far` (capacitors on supply rails, more
+    than 25.4 mm from another part's pin on that rail).
+  - The text model is (0.95 n + 0.45) s by 1.45 s, checked against kicad-cli's SVG ink.
+  - Fields follow KiCad's left/right swap when the field angle plus the symbol angle is 180
+    or 270 degrees.
+- **Placement without a stored layout** goes by signal flow:
+  - the connector first, with its pull-downs under it;
+  - then protection;
+  - then series parts, each chain's MCU-side parts stacked under its series part;
+  - rows by the connector's pins.
+
+  Two-pin parts to ground stand vertical with ground below. The USB-C block lints clean.
+- **Diode symbols:** zener and Schottky choose their own via the part's `symbol_by`. A TVS stays
+  on `Device:D`, because KiCad 9's `Device:D_TVS` is bidirectional (question for Eli in
+  docs/RUN_REPORT.md).
