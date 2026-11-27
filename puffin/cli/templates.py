@@ -108,7 +108,7 @@ def cmd_add(
     service = PuffinService(project.path)
     try:
         proposal = service.propose_template(
-            args.template, args.board, args.instance, bindings, params
+            args.template, args.board, args.instance, bindings, params, writeback=args.writeback
         )
     except ToolError as exc:
         print(f"puffin template add: {exc.issue}", file=sys.stderr)
@@ -133,6 +133,17 @@ def cmd_add(
             for cite in info["citations"]:
                 print(f"  {cite['id']}: {cite['document']}, {cite['location']}")
         print(proposal.get("diff", ""), end="")
+        for plan in proposal.get("writeback", []):
+            print(
+                f"schematic {plan['schematic']}: "
+                + ("verified by kicad-cli" if plan.get("verified") else plan.get("reason", ""))
+            )
+            for edit in plan.get("edits", []):
+                print(f"  {edit}")
+            for violation in plan.get("erc_new", []):
+                print(f"  new ERC: {violation}")
+        if args.preview and proposal.get("writeback"):
+            _write_preview(service, proposal, args.preview)
         _print_issues("errors:", proposal.get("errors", []) + proposal.get("introduced_errors", []))
         _print_issues("warnings:", proposal.get("warnings", []))
     if not proposal["ok"]:
@@ -154,6 +165,23 @@ def cmd_add(
         return done(1)
     payload["applied"] = True
     return done(0, f"puffin template add: placed {args.instance} in {project.path.name}")
+
+
+def _write_preview(service: PuffinService, proposal: dict[str, Any], target: str) -> None:
+    """PNG (and SVG next to it) of the incoming area, from the verified schematic bytes."""
+    from pathlib import Path
+
+    from puffin.kicad.render import render
+
+    plan = service.proposals[proposal["proposal_id"]].writeback[0] if proposal["proposal_id"] \
+        else None  # fmt: skip
+    if plan is None or not plan.modified:
+        return
+    svg, png = render(service.root / plan.schematic, plan.area, plan.modified)  # type: ignore[attr-defined]
+    out = Path(target)
+    out.write_bytes(png)
+    out.with_suffix(".svg").write_text(svg, encoding="utf-8")
+    print(f"preview: {out} ({out.with_suffix('.svg').name} beside it)")
 
 
 def add_parser(commands: Any) -> None:
@@ -187,6 +215,16 @@ def add_parser(commands: Any) -> None:
     add.add_argument("--bind", action="append", default=[], metavar="PORT=NET_OR_PIN")
     add.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
     add.add_argument("--path", default=".", help="puffin.yaml or its directory")
+    add.add_argument(
+        "--writeback",
+        action="store_true",
+        help="also place the block in the board's KiCad schematic (verified)",
+    )
+    add.add_argument(
+        "--preview",
+        metavar="FILE.png",
+        help="with --writeback: write a PNG (and SVG) of the incoming area",
+    )
     add.add_argument("--dry-run", action="store_true")
     add.add_argument("--yes", action="store_true")
     add.add_argument("--json", action="store_true")

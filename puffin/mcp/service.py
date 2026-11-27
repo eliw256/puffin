@@ -23,6 +23,7 @@ from puffin.core.views import board_view, bom
 from puffin.generators import check_generation, generate
 from puffin.generators.writer import apply_writes, plan_writes
 from puffin.kicad import NetlistError, checkpoint, read_netlist
+from puffin.kicad.additions import plan_additions
 from puffin.kicad.changes import build_changes
 from puffin.kicad.export import KiCadCliError, export_netlist
 from puffin.kicad.fields import plan_fields
@@ -515,8 +516,12 @@ class PuffinService:
         canonical = json.dumps([kind, base, ops, extra], sort_keys=True)
         return "p_" + sha256(canonical.encode())[:12]
 
-    def propose_edit(self, ops: list[dict[str, Any]], writeback: bool = False) -> dict[str, Any]:
-        """Dry-run `ops`. With `writeback`, also plan and verify the schematic edit."""
+    def propose_edit(
+        self, ops: list[dict[str, Any]], writeback: bool = False, additions: str | None = None
+    ) -> dict[str, Any]:
+        """Dry-run `ops`. With `writeback`, also plan and verify the schematic edit: pin moves
+        by default, or, with `additions` (the note to write), new parts placed by the additions
+        writer."""
         project = self.project()
         base = sha256(project.dumps())
         preview = self._preview(project, ops)
@@ -535,7 +540,14 @@ class PuffinService:
         }
         overwrite = [w for w in warnings if w.code == KICAD_OVERWRITE]
         plans: list[WritebackPlan] = []
-        if result.ok and (writeback or overwrite):
+        if result.ok and writeback and additions is not None:
+            touched = sorted({b.kicad_schematic for name, b in preview["model"].boards.items()
+                              if b.kicad_schematic and any(
+                                  c.board == name and r not in project.model.components
+                                  for r, c in preview["model"].components.items())})  # fmt: skip
+            plans = [plan_additions(self.root, s, project.model, preview["model"],
+                                    project.library, note=additions) for s in touched]  # fmt: skip
+        elif result.ok and (writeback or overwrite):
             parsed = [Op.from_dict(op) for op in ops]
             plans = plan_writeback(
                 self.root, project.model, preview["model"], parsed, project.library,
@@ -647,8 +659,10 @@ class PuffinService:
         instance: str,
         bindings: dict[str, str],
         params: dict[str, Any] | None = None,
+        writeback: bool = False,
     ) -> dict[str, Any]:
-        """Instantiate a template as one proposal (no schematic writing yet: M5 step 4)."""
+        """Instantiate a template as one proposal. With `writeback`, the block is also written
+        into the board's schematic by the additions writer, verified by kicad-cli."""
         project = self.project()
         loaded = self._template(template)
         refs: set[str] = set()
@@ -666,7 +680,10 @@ class PuffinService:
         except TemplateError as exc:
             return {"ok": False, "proposal_id": None, "errors": issues_json(exc.issues),
                     "warnings": []}  # fmt: skip
-        response = self.propose_edit(placed.ops)
+        note = (f"Added by Puffin: {instance} ({template} v{loaded.definition.version}, "
+                f"{loaded.definition.status()[0]})")  # fmt: skip
+        response = self.propose_edit(placed.ops, writeback=writeback,
+                                     additions=note if writeback else None)  # fmt: skip
         response["template"] = placed.to_dict()
         response["bom"] = [
             line for line in bom(_after_model(project, placed.ops))

@@ -392,7 +392,8 @@ class _Builder:
             return kept
         result = {k: v for k, v in kept.items() if k == "params"}
         if comp.value is not None and comp.value != "~" and "value" in part.parameters:
-            result["value"] = comp.value
+            same = existing is not None and str(existing.value) == comp.value
+            result["value"] = existing.value if same else comp.value  # 22 and "22" are one value
         if comp.footprint is not None:
             result["footprint"] = comp.footprint
         if comp.dnp:

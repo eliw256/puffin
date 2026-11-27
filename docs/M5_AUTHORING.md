@@ -577,3 +577,44 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   - **DNP validation:** reserved (DNP) parts no longer need a value (`param-missing` skips them).
     They do need a footprint: `footprint-missing` now warns for them too, since a reserved part
     exists only as its footprint.
+
+## As built: step 4, the additions writer (2026-11-27)
+
+- **Modules:** `puffin/kicad/library.py` (symbol lookup and embedding), `additions.py` (the
+  writer) and `render.py` (SVG and PNG). `propose_template(..., writeback=True)` and
+  `puffin template add --writeback [--preview FILE.png]` use them. Apply, checkpoint and
+  confirm/restore are the write-back ones.
+- **Library symbols:**
+  - Symbols resolve through the project `sym-lib-table`, then the user's global one, then
+    KiCad's stock folder. Derived (`extends`) symbols are flattened, as KiCad does.
+  - The embedded `Device:R` is byte-identical to the copy KiCad embedded in the fixture.
+  - Symbols already embedded are reused.
+- **Placement:**
+  - No stored layouts yet. The writer auto-places with a shelf packer.
+  - Two-pin passives are rotated horizontal. Every connected pin gets a 2.54 mm stub plus a
+    local label, or a power symbol when the net already uses one (GND, +3V3). Unconnected pins
+    get no-connect markers.
+  - Reference and value sit above each part and its pin labels.
+- **Incoming area:**
+  - The writer tries the right of the content, then below it (above the title block), then
+    below it left of the title block.
+  - On the A4 fixture none fits, so the block goes past the page edge with a note. Nothing
+    resizes the page. kicad-cli's SVG keeps off-page content, and the preview crops to the
+    area.
+- **One change at existing items (decision for Eli):** a template port bound to an existing
+  free pin (U1.GPIO20) needs a stub and label at that pin, and its no-connect marker removed.
+  - It's allowed only when the pin end carries nothing else, the rule write-back uses for its
+    target pin.
+  - Each one is listed in the edits.
+  - Every other change to an existing pin or net is refused.
+- **Verification:**
+  - Every old pad stays on its net; joined pins move from unconnected to the expected net.
+  - Every new pad is on its graph net, and no other pads appear.
+  - `build_changes` comes back empty. That check caught 22 vs "22": import now treats a value
+    equal as text as unchanged.
+  - kicad-cli ERC runs before and after; new violations show up as warnings. For the USB-C
+    block: none.
+- **Rasterizer:** resvg-py 0.5.0 (MIT wrapper around resvg). It rejects mm-sized SVGs, so the
+  PNG step rewrites the size in pixels.
+- **Not yet:** template stored layouts (`layout.kicad_sch` translation), layout lint and
+  convention rules (step 5), MCP tools (step 6), UI (step 7).

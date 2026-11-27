@@ -50,7 +50,7 @@ class Atom:
     quoted: bool
 
 
-def parse(text: str) -> Node:
+def parse(text: str, head: str = "kicad_sch") -> Node:
     """Parse the whole file. Offsets index into `text` (a str; files are UTF-8)."""
     stack: list[Node] = []
     root: Node | None = None
@@ -98,8 +98,8 @@ def parse(text: str) -> Node:
             stack[-1].items.append(Atom(text[start:i], start, i, False))
     if stack or root is None:
         raise SchematicError("unbalanced parentheses")
-    if root.head != "kicad_sch":
-        raise SchematicError("not a KiCad schematic: expected (kicad_sch ...)")
+    if root.head != head:
+        raise SchematicError(f"not a KiCad file of the expected kind: expected ({head} ...)")
     return root
 
 

@@ -67,3 +67,7 @@ M5; design note `docs/M5_AUTHORING.md`). This supersedes the narrower scope of 1
 - **DNP** is a component field (`dnp: true`) written to KiCad's DNP attribute; used for parts a
   guideline says to reserve.
 - Projects opt into passive adoption with `settings.adopt_passives: true`.
+- **Joining a free existing pin** (proposed in M5 step 4, awaiting Eli's confirmation): when a
+  template port binds to an existing unconnected pin, the additions writer adds a stub and label
+  at that pin and removes its no-connect marker. It's allowed only when nothing else touches the
+  pin end, it's listed in the review, and kicad-cli verifies the result.
