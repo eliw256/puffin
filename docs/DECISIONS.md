@@ -56,3 +56,14 @@ M5; design note `docs/M5_AUTHORING.md`). This supersedes the narrower scope of 1
   Only the engineer marks a template verified.
 - PCB layout stays out of scope.
 - Milestones renumber: M5 is schematic authoring, hardware-in-the-loop becomes M6.
+
+### Resolutions of the M5 review (2026-11-26)
+
+- **Rails carry declared voltages** (`rails: {5v: {nominal_v: 5.0, max_v: 5.5}}`), never parsed
+  from the rail name. Only declared rails get capacitor rating checks.
+- **The one exception to "never touch hand-placed items":** adopting an existing passive writes a
+  hidden `Puffin_Part` field onto its symbol. Nothing visible changes, the review lists every
+  symbol touched, and kicad-cli verifies connectivity is unchanged.
+- **DNP** is a component field (`dnp: true`) written to KiCad's DNP attribute; used for parts a
+  guideline says to reserve.
+- Projects opt into passive adoption with `settings.adopt_passives: true`.

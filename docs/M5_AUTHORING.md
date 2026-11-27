@@ -1,6 +1,7 @@
 # M5: schematic authoring, design note
 
-Status: **proposed, awaiting review.** No code until approved.
+Status: **approved 2026-11-26** with the resolutions at the end, which override the body where
+they differ. Implementation proceeds per Steps; stop after step 3 for template review.
 
 **Goal:** Puffin authors schematic content instead of only syncing it. It adds components
 (passives included), nets and labels to the graph and writes them into the KiCad schematic. It
@@ -133,7 +134,7 @@ citations:
 
 parameters:
   rd:    {type: resistance, default: 5.1k, allowed: [5.1k], cite: [typec-rd]}
-  rd_tolerance: {type: percent, default: 1%, cite: [typec-rd]}   # spec allows ±20% for Rd
+  rd_tolerance: {type: percent, default: TODO(verify), cite: [typec-rd]}  # tolerance from the spec text
   series_r: {type: resistance, default: 0, cite: [esp-usb]}      # see g: may be dropped
 
 ports:                        # how the block meets the rest of the design
@@ -150,7 +151,7 @@ components:                   # local refs; real refdes allocated at instantiati
 
 nets:                         # internal connectivity; port names bind outward
   VBUS: [J.VBUS, U_ESD.VBUS]
-  GND:  [J.GND, J.SHIELD, R_CC1.2, R_CC2.2, U_ESD.GND]
+  GND:  [J.GND, R_CC1.2, R_CC2.2, U_ESD.GND]   # shield: a parameter with cited options (resolution 8)
   CC1:  [J.CC1, R_CC1.1]
   CC2:  [J.CC2, R_CC2.1]
   DP:   [J.DP, U_ESD.IO1]     # J.D+ A6/B6 both
@@ -481,3 +482,32 @@ Until then, the template can't load as cited, so it can't pass (rule b).
    would add a rasterizer dependency.
 6. **Adoption default.** Keep `--adopt-passives` opt-in for existing projects, and make it the
    default for projects created after M5?
+
+## Resolutions (review, 2026-11-26)
+
+1. **Rail voltages are declared, never parsed from names.** A project `rails:` section gives each
+   rail `nominal_v` and `max_v`, and may list nets explicitly (`nets: [VBUS]`) for nets with no
+   power pin carrying the rail. Template ports declare the same fields. Instantiating a template
+   whose port rail is not in the project adds it with a `set_rail` op, cited. The `rating` rule
+   compares a capacitor's `voltage` with the highest `max_v` among the rails of the nets on its
+   pins. Rails with no declared voltage get no rating check. `supply-conflict` stays a
+   plain-string comparison.
+2. **Receptacle pinout:** cite a specific, real receptacle's datasheet (Eli chooses from two or
+   three common 16-pin USB 2.0 receptacles). The Type-C specification is the secondary source
+   for signal meanings. Check that the stock `USB_C_Receptacle_USB2.0_16P` symbol's pin numbers
+   match the chosen part's footprint pads.
+3. **D+/D- extras** only as Espressif's guidelines describe, with their values. "Reserve" means
+   DNP: a `dnp: true` component field, written to KiCad's DNP attribute.
+4. **Edits to existing schematic items:** out of M5.
+5. **`render_schematic` returns SVG and PNG.** The PNG is what a model inspects. A rasterizer
+   becomes a dependency.
+6. **Adoption:** a project setting `settings.adopt_passives`. Absent means false (existing
+   projects); projects created by Puffin after M5 get `true`.
+7. **Correction: adoption edits existing symbols.** Writing `Puffin_Part` onto adopted symbols
+   is the **one sanctioned exception** to "never touch hand-placed items": the field is
+   written hidden (no visual change), each symbol is listed in the review, the result is verified
+   by kicad-cli (connectivity unchanged, the field present), and it is recorded in DECISIONS.
+8. **Corrections to the template sketch:** Rd's tolerance is TODO(verify) like every other value;
+   the shield connection becomes a template parameter whose options each need a citation; the
+   USBLC6-2SC6 connections, its VBUS pin included, follow ST's datasheet application circuit,
+   cited.
