@@ -12,8 +12,11 @@
 #     "USB Type-C 2.5 Release 202603", file "USB Type-C Spec R2.5 - March 2026.pdf").
 #     Extract in docs/usb-type-c.md.
 #   - KiCad 9.0.0 stock symbols for the receptacle and the USBLC6-2SC6 (pin numbers only).
-# Not read yet: the ST USBLC6-2 datasheet (st.com refuses automated downloads), the USB PD
-# specification (for the vSafe5V range), and the receptacle datasheet (the part is not chosen).
+#   - ST USBLC6-2 datasheet, Doc ID 11265 Rev 5 (24-Oct-2011): the copy JLCPCB serves for part
+#     C7519 (st.com refuses automated downloads). st.com now publishes a newer revision; check
+#     the cited figures against it when reviewing. Extract in docs/st-usblc6-2.md.
+# Not read yet: the USB PD specification (for the vSafe5V range) and the receptacle datasheet
+# (the part is not chosen).
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -62,13 +65,15 @@ citations:
     location: "Section 3.2.1 Interface Definition, note 11 to Figure 3-1, p. 47"
     note: "the receptacle shell shall be connected to the PCB ground plane"
   usblc6-ds:
-    document: "ST USBLC6-2 datasheet (revision TODO(verify))"
-    location: "TODO(verify): SOT23-6 pin assignment"
+    document: "ST USBLC6-2 datasheet, Doc ID 11265 Rev 5, 24-Oct-2011 (copy from JLCPCB part C7519)"
+    location: "Figure 1 Functional diagram (top view), p. 1"
     url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
+    note: "SOT23-6L: 1 I/O1, 2 GND, 3 I/O2, 4 I/O2, 5 VBUS, 6 I/O1; a newer revision exists at st.com"
   usblc6-app:
-    document: "ST USBLC6-2 datasheet (revision TODO(verify))"
-    location: "TODO(verify): USB 2.0 application circuit figure (I/O1, I/O2, VBUS and GND connections)"
+    document: "ST USBLC6-2 datasheet, Doc ID 11265 Rev 5, 24-Oct-2011 (copy from JLCPCB part C7519)"
+    location: "Section 2.5 Figure 14 USB 2.0 port application diagram using USBLC6-2, p. 8; Section 2.3, p. 5"
     url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
+    note: "device side: I/O lines on D+ and D-, VBUS pin to the bus VBUS line, GND pin to GND, plus a capacitor from VBUS to GND (no value given); tracks to the I/O, VBUS and GND pins as short as possible"
   receptacle-ds:
     document: "Receptacle datasheet: TODO(verify), part not chosen"
     location: "TODO(verify): pin assignment, and shell connection if it gives one"
@@ -177,7 +182,8 @@ components:
     cite: [esp-power]
     role: bulk capacitance at the power entrance (at least 10 uF); voltage rating to be set
 nets:
-  # Connections to the USBLC6-2SC6 follow ST's application circuit: TODO(verify) (usblc6-app).
+  # Connections to the USBLC6-2SC6 follow ST's Figure 14 (usblc6-app): I/O1 on D+, I/O2 on D-,
+  # VBUS on the bus VBUS line, GND on ground.
   VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1]
   GND:
     - J.GND
@@ -204,3 +210,6 @@ notes: >-
   A6/B6 into one D+ pin and A7/B7 into one D- pin, which Table 3-5 note 2 allows when the short
   is close to the receptacle (at most 3.5 mm): a layout requirement for the engineer. Regulation from VBUS to
   3V3 is not part of this template. Footprints for the passives are left to the engineer.
+  ST's Figure 14 also shows a capacitor from VBUS to GND at the device, with no value; C_VBUS
+  (Espressif, at least 10 uF) sits on the same nets, and whether it serves that position is for
+  the reviewer to judge.

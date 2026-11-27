@@ -1,14 +1,15 @@
 # ST USBLC6-2SC6, ESD protection for two high-speed lines and VBUS, SOT23-6.
-# Pin numbers as in the KiCad 9.0.0 stock symbol Power_Protection:USBLC6-2SC6 (read from
-# Power_Protection.kicad_sym): I/O1 on pins 1 and 6, GND 2, I/O2 on pins 3 and 4, VBUS 5.
-# TODO(verify) against the ST USBLC6-2 datasheet pin assignment (revision and table pending).
+# Pins: ST USBLC6-2 datasheet, Doc ID 11265 Rev 5 (24-Oct-2011), Figure 1 Functional diagram
+# (top view), p. 1: I/O1 on pins 1 and 6, GND 2, I/O2 on pins 3 and 4, VBUS 5. The KiCad 9.0.0
+# stock symbol Power_Protection:USBLC6-2SC6 uses the same numbers. The copy read is the one
+# JLCPCB serves for part C7519; st.com publishes a newer revision.
 id: st/usblc6-2sc6
 kind: protection
 prefix: U
 symbol: "Power_Protection:USBLC6-2SC6"
 sources:
   - "KiCad 9.0.0 symbol library, Power_Protection.kicad_sym: USBLC6-2SC6 pins"
-  - "ST USBLC6-2 datasheet: TODO(verify), not yet read"
+  - "ST USBLC6-2 datasheet, Doc ID 11265 Rev 5, 24-Oct-2011: Figure 1 (p. 1), Figure 14 (p. 8)"
 pins:
   IO1: {numbers: [1, 6], datasheet_name: I/O1}
   IO2: {numbers: [3, 4], datasheet_name: I/O2}

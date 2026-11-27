@@ -300,8 +300,6 @@ def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
         "esp-usb-figure",
         "receptacle-ds",
         "typec-vbus",
-        "usblc6-app",
-        "usblc6-ds",
     ]
 
 

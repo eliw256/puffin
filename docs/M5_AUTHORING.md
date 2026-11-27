@@ -556,3 +556,15 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   - the ST datasheet: st.com refuses automated downloads;
   - the Espressif RC figure values;
   - the receptacle datasheet.
+- **ST citations filled (2026-11-26)** from the USBLC6-2 datasheet, Doc ID 11265 Rev 5
+  (October 2011). That copy came from JLCPCB's part page (C7519), because st.com refuses
+  automated downloads. Sources used:
+  - the pinout: Figure 1, p. 1, which matches the KiCad symbol;
+  - the USB 2.0 application circuit: Figure 14, p. 8;
+  - short tracks to the I/O, VBUS and GND pins: §2.3, p. 5.
+
+  st.com publishes a newer revision; check these against it during review. Figure 14 also shows
+  a VBUS-to-GND capacitor with no value. Still pending:
+  - the vSafe5V range (USB PD);
+  - the Espressif RC figure values;
+  - the receptacle datasheet.
