@@ -641,3 +641,55 @@ Until then, the template can't load as cited, so it can't pass (rule b).
 - **Diode symbols:** zener and Schottky choose their own via the part's `symbol_by`. A TVS stays
   on `Device:D`, because KiCad 9's `Device:D_TVS` is bidirectional (question for Eli in
   docs/RUN_REPORT.md).
+
+## As built: stored layouts and the ESD441 (2026-11-27)
+
+- **Stored layouts** (`puffin/kicad/layout.py`, used by the additions writer when given the
+  template library; the service always passes it). A template opts in with
+  `layout: layout.kicad_sch`. The author draws that file in KiCad:
+  - one symbol per component, with Reference set to the local name (`R_CC1`) and the lib_id
+    Puffin places for the part;
+  - wires, junctions and no-connects as usual;
+  - local labels named after template nets (ports or internal nets);
+  - power symbols valued with a port name.
+
+  On placement, the block moves by one offset that is a whole number of 2.54 mm steps.
+  - Refs become the allocated ones.
+  - Labels become the bound or instance net names. A label on a net that the schematic draws
+    with power symbols becomes that power symbol, pointing down for ground and up for supplies.
+  - Field positions come from the layout.
+  - uuids are `uuid5(schematic hash, layout:<instance>:<layout item uuid>)`.
+  - A new block goes below any auto-placed parts in the incoming area.
+
+  Refused:
+  - an item off the 1.27 mm grid;
+  - a missing symbol, a wrong lib_id, or a unit other than 1;
+  - a symbol that names no template component;
+  - a global or hierarchical label;
+  - a label or power symbol that names no template net with a placed pin.
+
+  Symbols of components left out by `when` are skipped. Their wires stay, so ERC may flag
+  them. Lint, kicad-cli verification and ERC run as for any addition.
+
+  Tested with a hand-drawn layout of the test template
+  (`tests/fixtures/templates/test/usb-like/layout.kicad_sch`). The USB-C template has no layout
+  yet; Eli draws it. The layout file is outside `content_sha256` (§b), so a verified template's
+  layout can change without unverifying it. That's a question for Eli.
+- **Verification** also refuses a net name that KiCad splits into two nets ("/X" and "X").
+  Pads are compared by name with the sheet path dropped, so such a split would otherwise pass.
+  KiCad 9 joins a root-sheet local label with a power net of the same name (checked), so this is
+  a guard, not a case the writer produces.
+- **The block note** ("Added by Puffin …") now rounds toward the top of the page, so it sits
+  above the block. It used to round down the page, which could put it inside the block (lint
+  caught that with the stored layout).
+- **TI ESD441** (`parts/ti/esd441-dpy.yaml`):
+  - The symbol is `Puffin:TVS_Unidirectional_IO_GND` from Puffin's own library,
+    `parts/symbols/Puffin.kicad_sym`. Symbol lookup falls back to it after the project table,
+    the global table and the stock folder.
+  - KiCad warns `lib_symbol_issues` until that file is in the project's symbol library table as
+    `Puffin`; a test shows the warning clears once it is.
+  - Pin ratings can carry clamping, surge, IEC, capacitance and leakage figures, each with its
+    own datasheet location in `cites`.
+- **Pending citations** block instantiation only when the chosen options use them. The USB-C
+  template's `tvs0500` option is refused until the TVS0500 datasheet is read. `template
+  verify` still needs every citation filled.

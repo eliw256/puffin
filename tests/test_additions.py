@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -284,3 +285,153 @@ def test_puffin_symbols_link_cleanly_once_the_library_is_listed(example_path: Pa
     plan = plan_additions(root, SCH, before, project.model, project.library, note=NOTE)  # type: ignore[arg-type]
     assert plan.available and plan.verified, plan.reason
     assert plan.erc_new == []
+
+
+# --- stored layouts ----------------------------------------------------------------------------
+LAYOUT_FIXTURE = Path(__file__).parent / "fixtures" / "templates"
+LAYOUT_TID = "test/usb-like"
+LAYOUT_BIND = {"DP": "U1.GPIO20", "DM": "U1.GPIO19", "VBUS": "VBUS", "GND": "GND"}
+
+
+def with_layout(
+    example_path: Path, edit: tuple[str, str] | Callable[[str], str] | None = None
+) -> tuple[Path, Path]:
+    """The test template, with `layout: layout.kicad_sch` added (and the layout optionally
+    edited), copied into the example project."""
+    import shutil
+
+    root = example_path.parent
+    shutil.copytree(LAYOUT_FIXTURE, root / "templates")
+    folder = root / "templates" / LAYOUT_TID
+    yaml = folder / "template.yaml"
+    yaml.write_text(yaml.read_text() + "layout: layout.kicad_sch\n")
+    layout = folder / "layout.kicad_sch"
+    if callable(edit):
+        layout.write_text(edit(layout.read_text()))
+    elif edit is not None:
+        assert edit[0] in layout.read_text()
+        layout.write_text(layout.read_text().replace(edit[0], edit[1], 1))
+    return root, folder
+
+
+def shield_gnd_as_label(text: str) -> str:
+    """The layout with the shield's GND power symbol (#PWR02) swapped for a label "GND"."""
+    mark = text.index('(reference "#PWR02")')
+    start = text.rindex("\n\t(symbol\n", 0, mark) + 1
+    end = text.index("\n\t)\n", mark) + 4
+    label = ('\t(label "GND"\n\t\t(at 93.98 106.68 180)\n\t\t(effects\n\t\t\t(font\n'
+             "\t\t\t\t(size 1.27 1.27)\n\t\t\t)\n\t\t\t(justify right bottom)\n\t\t)\n"
+             '\t\t(uuid "5d0c3b1e-0000-4000-8000-000000000001")\n\t)\n')  # fmt: skip
+    text = text[:start] + text[end:]
+    anchor = text.index("\t(sheet_instances")
+    return text[:anchor] + label + text[anchor:]
+
+
+def plan_with_layout(
+    example_path: Path, edit: tuple[str, str] | Callable[[str], str] | None = None
+) -> object:
+    root, _ = with_layout(example_path, edit)
+    templates = TemplateLibrary.for_project(root)
+    project = Project.load(example_path)
+    before = project.model
+    loaded = templates.get(LAYOUT_TID)
+    assert loaded is not None
+    refs = set(read_schematic((root / SCH).read_text()).instances)
+    placed = instantiate(loaded.definition, project.model, project.library, board="main",
+                         instance="USB", bindings=LAYOUT_BIND, schematic_refs=refs)  # fmt: skip
+    assert project.batch(placed.ops).ok
+    return plan_additions(root, SCH, before, project.model, project.library, note=NOTE,  # type: ignore[arg-type]
+                          templates=templates)  # fmt: skip
+
+
+@needs_kicad
+def test_stored_layout_is_placed_as_one_rigid_block(example_path: Path) -> None:
+    """The layout's symbols, wires, junction, labels and power symbols all move by one offset;
+    refs become the allocated ones and labels the bound nets; kicad-cli verifies it."""
+    plan = plan_with_layout(example_path)
+    assert plan.available and plan.verified, plan.reason  # type: ignore[attr-defined]
+    assert not [f for f in plan.lint if f.severity == "error"]  # type: ignore[attr-defined]
+    # SENSE is a one-pin net in the test template, and its footprints are not real library
+    # ids: KiCad says so; nothing else is new
+    assert plan.erc_new == [  # type: ignore[attr-defined]
+        "error label_dangling: Label 'USB_SENSE'",
+        "error label_dangling: Label 'VBUS'",
+        "warning footprint_link_issues: Symbol C5 [C]",
+        "warning footprint_link_issues: Symbol J1 [Conn_01x04]",
+        "warning footprint_link_issues: Symbol R4 [R]",
+    ]
+    layout = read_schematic((LAYOUT_FIXTURE / LAYOUT_TID / "layout.kicad_sch").read_text())
+    sch = read_schematic(plan.modified.decode())  # type: ignore[attr-defined]
+    refs = {"J": "J1", "R_PD": "R4", "C_RES": "C5"}
+    offsets = {(sch.instances[new].at[0] - layout.instances[old].at[0],
+                sch.instances[new].at[1] - layout.instances[old].at[1])
+               for old, new in refs.items()}  # fmt: skip
+    assert len(offsets) == 1
+    ((dx, dy),) = offsets
+    from decimal import Decimal
+
+    assert dx % Decimal("2.54") == 0 and dy % Decimal("2.54") == 0
+    moved = {(w.a[0] - dx, w.a[1] - dy, w.b[0] - dx, w.b[1] - dy) for w in sch.wires}
+    assert {(w.a[0], w.a[1], w.b[0], w.b[1]) for w in layout.wires} <= moved
+    junctions = {(m.at[0] - dx, m.at[1] - dy) for m in sch.markers if m.kind == "junction"}
+    assert {m.at for m in layout.markers if m.kind == "junction"} <= junctions
+    labels = {(lb.name, lb.at[0] - dx, lb.at[1] - dy) for lb in sch.labels}
+    assert ("USB_SENSE", Decimal("121.92"), Decimal("97.79")) in labels  # instance net name
+    assert ("VBUS", Decimal("91.44"), Decimal("99.06")) in labels  # not drawn in the fixture yet
+    gnds = {(i.at[0] - dx, i.at[1] - dy) for r, i in sch.instances.items()
+            if r.startswith("#PWR") and i.lib_id == "power:GND"}  # fmt: skip
+    assert {(Decimal("86.36"), Decimal("111.76")), (Decimal("93.98"), Decimal("106.68"))} <= gnds
+    edits = " ".join(plan.edits)  # type: ignore[attr-defined]
+    assert "placed from test/usb-like's stored layout" in edits
+    assert "R4 (Device:R) placed from the stored layout" in edits
+
+
+@needs_kicad
+def test_stored_layout_symbols_must_match_the_parts(example_path: Path) -> None:
+    plan = plan_with_layout(example_path, ('(lib_id "Device:R")\n\t\t(at 121.92',
+                                           '(lib_id "Device:C")\n\t\t(at 121.92'))  # fmt: skip
+    assert not plan.available  # type: ignore[attr-defined]
+    assert "R_PD is drawn as Device:C; Puffin places Device:R" in plan.reason  # type: ignore[attr-defined]
+
+
+@needs_kicad
+def test_stored_layout_labels_must_name_template_nets(example_path: Path) -> None:
+    plan = plan_with_layout(example_path, ('(label "SENSE"', '(label "SENS"'))
+    assert not plan.available  # type: ignore[attr-defined]
+    assert "label SENS is not a template net" in plan.reason  # type: ignore[attr-defined]
+
+
+@needs_kicad
+def test_a_layout_label_on_a_power_net_becomes_its_power_symbol(example_path: Path) -> None:
+    plan = plan_with_layout(example_path, shield_gnd_as_label)
+    assert plan.available and plan.verified, plan.reason  # type: ignore[attr-defined]
+    assert "label GND drawn as the GND power symbol" in " ".join(plan.edits)  # type: ignore[attr-defined]
+    sch = read_schematic(plan.modified.decode())  # type: ignore[attr-defined]
+    assert not [lb for lb in sch.labels if lb.name == "GND"]
+
+
+def test_nets_sharing_a_name_are_caught() -> None:
+    """Pads are compared by net name with the sheet path dropped, so "/GND" and "GND" would
+    look like one net; split_names finds them and verification refuses."""
+    from puffin.kicad.additions import split_names
+    from puffin.kicad.netlist import Net, Netlist, Node
+
+    def net(name: str, ref: str) -> Net:
+        return Net(name, (Node(ref, "1", None, None),))
+
+    one = Netlist({}, (net("GND", "C1"), net("/USB_DP", "R6")))
+    two = Netlist({}, (net("GND", "C1"), net("/GND", "J1"), net("/USB_DP", "R6")))
+    assert split_names(one) == set()
+    assert split_names(two) == {"GND"}
+
+
+@needs_kicad
+def test_the_service_places_from_the_stored_layout(example_path: Path) -> None:
+    with_layout(example_path)
+    proposal = PuffinService(example_path).propose_template(
+        LAYOUT_TID, "main", "USB", LAYOUT_BIND, writeback=True
+    )
+    assert proposal["ok"], proposal
+    plan = proposal["writeback"][0]
+    assert plan["verified"]
+    assert any("stored layout" in edit for edit in plan["edits"])

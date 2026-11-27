@@ -546,7 +546,8 @@ class PuffinService:
                                   c.board == name and r not in project.model.components
                                   for r, c in preview["model"].components.items())})  # fmt: skip
             plans = [plan_additions(self.root, s, project.model, preview["model"],
-                                    project.library, note=additions) for s in touched]  # fmt: skip
+                                    project.library, note=additions,
+                                    templates=self._templates()) for s in touched]  # fmt: skip
         elif result.ok and (writeback or overwrite):
             parsed = [Op.from_dict(op) for op in ops]
             plans = plan_writeback(

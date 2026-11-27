@@ -17,15 +17,23 @@ import re
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from puffin.core import ProjectModel
 from puffin.kicad.changes import build_changes
 from puffin.kicad.export import KiCadCliError, export_netlist, find_kicad_cli
+from puffin.kicad.layout import (
+    FieldPlacement,
+    Layout,
+    check_symbols,
+    net_names,
+    read_layout,
+    uuid_of,
+)
 from puffin.kicad.library import LibraryError, LibSymbol, load_symbol
 from puffin.kicad.lint import Finding, lint
 from puffin.kicad.netlist import Netlist
@@ -41,6 +49,10 @@ from puffin.kicad.schematic import (
 )
 from puffin.kicad.writeback import Refusal, WritebackPlan, _export_copy, lock_file
 from puffin.library import PartDefinition, PartLibrary, PartLoadError
+
+if TYPE_CHECKING:
+    from puffin.core.models import Instance
+    from puffin.templates.loader import TemplateLibrary
 
 Exporter = Callable[[Path], str]
 D = Decimal
@@ -198,20 +210,30 @@ class _Writer:
         in_bom: bool = True,
         fields_at: Point | None = None,
         fields_left: bool = False,
+        placed_fields: Mapping[str, FieldPlacement] | None = None,
+        mirror: str | None = None,
+        key: str | None = None,
     ) -> None:
         """`fields_at`: where the visible fields stack (bottom line), above the body. Field
         angles are relative to the symbol in KiCad, so they carry the symbol's angle to read
-        horizontally."""
+        horizontally. `placed_fields` (a stored layout) gives fields their exact places."""
         x, y = at
+        flip = f"\t\t(mirror {mirror})\n" if mirror else ""
         block = (
-            f"\t(symbol\n\t\t(lib_id {_q(lib_id)})\n\t\t(at {fmt(x)} {fmt(y)} {angle})\n"
+            f"\t(symbol\n\t\t(lib_id {_q(lib_id)})\n\t\t(at {fmt(x)} {fmt(y)} {angle})\n{flip}"
             f"\t\t(unit 1)\n\t\t(exclude_from_sim no)\n\t\t(in_bom {'yes' if in_bom else 'no'})\n"
             f"\t\t(on_board yes)\n\t\t(dnp {'yes' if dnp else 'no'})\n"
-            f"\t\t(uuid {_q(self.uid('symbol', ref))})\n"
+            f"\t\t(uuid {_q(self.uid('symbol', key or ref))})\n"
         )
         shown = [p for p in props if p[2]]
         for name, value, visible in props:
-            if visible:
+            placed = (placed_fields or {}).get(name)
+            if placed is not None:
+                block += self._prop(name, value, placed.at, placed.angle, hide=placed.hidden,
+                                    justify=placed.justify)  # fmt: skip
+            elif placed_fields is not None:
+                block += self._prop(name, value, at, hide=True)
+            elif visible:
                 index = shown.index((name, value, visible))
                 base = fields_at or (x + D("2.54"), y - D("1.27"))
                 pos = (base[0], base[1] - D("2.54") * (len(shown) - 1 - index))
@@ -228,7 +250,8 @@ class _Writer:
                 block += self._prop(name, value, at, hide=True)
         for number in dict.fromkeys(pin_numbers):
             block += (
-                f"\t\t(pin {_q(number)}\n\t\t\t(uuid {_q(self.uid('pin', ref, number))})\n\t\t)\n"
+                f"\t\t(pin {_q(number)}\n\t\t\t(uuid {_q(self.uid('pin', key or ref, number))})"
+                "\n\t\t)\n"
             )
         block += (
             f"\t\t(instances\n\t\t\t(project {_q(self.project)}\n"
@@ -255,6 +278,25 @@ class _Writer:
             f"\t\t(uuid {_q(self.uid('label', key))})\n\t)\n"
         )
 
+    def raw_label(self, name: str, at: Point, angle: int, justify: str | None, key: str) -> None:
+        just = f"\t\t\t(justify {justify})\n" if justify else ""
+        self.items.append(
+            f"\t(label {_q(name)}\n\t\t(at {fmt(at[0])} {fmt(at[1])} {angle})\n\t\t(effects\n"
+            f"\t\t\t(font\n\t\t\t\t(size 1.27 1.27)\n\t\t\t)\n{just}\t\t)\n"
+            f"\t\t(uuid {_q(self.uid('label', key))})\n\t)\n"
+        )
+
+    def junction(self, at: Point, key: str) -> None:
+        self.items.append(
+            f"\t(junction\n\t\t(at {fmt(at[0])} {fmt(at[1])})\n\t\t(diameter 0)\n"
+            f"\t\t(color 0 0 0 0)\n\t\t(uuid {_q(self.uid('junction', key))})\n\t)\n"
+        )
+
+    def next_power_ref(self) -> str:
+        ref = f"#PWR{self.pwr_next:02d}"
+        self.pwr_next += 1
+        return ref
+
     def no_connect(self, at: Point, key: str) -> None:
         self.items.append(
             f"\t(no_connect\n\t\t(at {fmt(at[0])} {fmt(at[1])})\n"
@@ -272,8 +314,7 @@ class _Writer:
         lib_id = self.power_values[net]
         body = 270 if "GND" in net.upper() else 90  # where a power symbol's body points at angle 0
         angle = (outward - body) % 360
-        ref = f"#PWR{self.pwr_next:02d}"
-        self.pwr_next += 1
+        ref = self.next_power_ref()
         symbol = self.symbol_for(lib_id)
         dx, dy = _direction(outward)
         beyond = (at[0] + dx * D("5.08"), at[1] + dy * D("5.08") + (D("1.27") if dy == 0 else 0))
@@ -551,8 +592,12 @@ def plan_additions(
     note: str,
     verify_with: Exporter | None = export_netlist,
     erc: bool = True,
+    templates: TemplateLibrary | None = None,
 ) -> AdditionsPlan:
-    """The verified schematic edit that adds the parts `after` has and `before` lacks."""
+    """The verified schematic edit that adds the parts `after` has and `before` lacks.
+
+    With `templates`, a new template instance whose template has a stored layout
+    (`layout.kicad_sch`) is placed from that layout; other new parts are auto-placed."""
     plan = AdditionsPlan(schematic, [], False)
     path = project_dir / schematic
     try:
@@ -569,7 +614,7 @@ def plan_additions(
         if sch.has_sheets:
             raise Refusal("the schematic has sub-sheets; the additions writer handles root sheets")
         modified, plan.edits, joins, area, on_page = _write(
-            text, sch, path.parent, schematic, before, after, library, note
+            text, sch, path.parent, schematic, before, after, library, note, templates
         )
         plan.modified = modified.encode("utf-8")
         plan.area, plan.on_page = area, on_page
@@ -660,6 +705,7 @@ def _write(
     after: ProjectModel,
     library: PartLibrary,
     note: str,
+    templates: TemplateLibrary | None = None,
 ) -> tuple[str, list[str], list[_Join], tuple[float, float, float, float], bool]:
     new_refs = _new_refs(before, after, schematic)
     if not new_refs:
@@ -705,8 +751,10 @@ def _write(
             assert new is not None
             joins.append(_Join(endpoint, ref, str(numbers[0]), connection(new) or new))
 
+    blocks = _layout_blocks(before, after, library, templates, new_refs, net_of, connection)
+    covered = {ref for block in blocks for ref in block.refs}
     parts: list[_Part] = []
-    for ref in new_refs:
+    for ref in [r for r in new_refs if r not in covered]:
         component = after.components[ref]
         part = library.get(component.part)
         lib_id = part.symbol_for(dict(component.params)) if part else None
@@ -733,7 +781,13 @@ def _write(
     _classify(parts, ground, rails)
     for item in parts:
         _box(item, lambda net: net)
-    width, height = _arrange(parts)
+    width, height = _arrange(parts) if parts else (D(0), D(0))
+    # the auto-placed parts first, then each stored layout below them, as rigid blocks
+    stack = ([(width, height)] if parts else []) + [
+        (b.layout.box[2] - b.layout.box[0], b.layout.box[3] - b.layout.box[1]) for b in blocks
+    ]
+    width = max(w for w, _ in stack)
+    height = sum(h for _, h in stack) + GAP * 2 * (len(stack) - 1)
     page = PAPER.get(_paper(text), PAPER["A4"])
     _, _, cx1, cy1 = _content_box(sch)
     edge = D("12.7")
@@ -742,20 +796,36 @@ def _write(
         (edge + D("2.54"), cy1 + MARGIN, page[0] - edge, page[1] - edge - TITLE_BLOCK[1]),
         (edge + D("2.54"), cy1 + MARGIN, page[0] - edge - TITLE_BLOCK[0], page[1] - edge),
     ]
-    left = min(p.at[0] + p.box[0] for p in parts)
-    top = min(p.at[1] + p.box[1] for p in parts)
     fits = [r for r in regions if r[2] - r[0] >= width and r[3] - r[1] >= height + D(5)]
     on_page = bool(fits)
     origin = (fits[0][0], fits[0][1] + D(5)) if fits else (page[0] + MARGIN, edge + D(5))
-    _shift(parts, origin[0] - left, origin[1] - top)
-    area_x0 = min(p.at[0] + p.box[0] for p in parts)
-    area_y0 = min(p.at[1] + p.box[1] for p in parts)
-    area_x1 = max(p.at[0] + p.box[2] for p in parts)
-    area_y1 = max(p.at[1] + p.box[3] for p in parts)
-    writer.text_note(note, (_snap(area_x0), _snap(area_y0) - D("2.54")))
+    boxes: list[tuple[Decimal, Decimal, Decimal, Decimal]] = []
+    cursor = origin[1]
+    if parts:
+        left = min(p.at[0] + p.box[0] for p in parts)
+        top = min(p.at[1] + p.box[1] for p in parts)
+        _shift(parts, origin[0] - left, origin[1] - top)
+        boxes += [(p.at[0] + p.box[0], p.at[1] + p.box[1], p.at[0] + p.box[2],
+                   p.at[1] + p.box[3]) for p in parts]  # fmt: skip
+        cursor = max(b[3] for b in boxes) + GAP * 2
+    for block in blocks:
+        x0, y0, x1, y1 = block.layout.box
+        block.offset = (_snap(origin[0] - x0), _snap(cursor - y0))
+        boxes.append((x0 + block.offset[0], y0 + block.offset[1],
+                      x1 + block.offset[0], y1 + block.offset[1]))  # fmt: skip
+        cursor = boxes[-1][3] + GAP * 2
+    area_x0 = min(b[0] for b in boxes)
+    area_y0 = min(b[1] for b in boxes)
+    area_x1 = max(b[2] for b in boxes)
+    area_y1 = max(b[3] for b in boxes)
+    # the note sits above the block: snap down, so it never lands inside it
+    note_y = (area_y0 / GRID).quantize(D(1), rounding="ROUND_FLOOR") * GRID - D("2.54")
+    writer.text_note(note, (_snap(area_x0), note_y))
     notes: list[str] = []
     if not on_page:
         notes.append("the incoming area is outside the page: it did not fit; move it in KiCad")
+    for block in blocks:
+        notes += _place_layout(writer, block, after)
 
     def attach(point: Point, outward: int, net: str, key: str) -> str:
         dx, dy = _direction(outward)
@@ -855,6 +925,156 @@ def _write(
     )
 
 
+@dataclass
+class _LayoutBlock:
+    instance: str
+    spec: Instance
+    template: str
+    layout: Layout
+    names: dict[str, str]  # template net -> graph net
+    refs: list[str]
+    lib_ids: dict[str, str]  # local -> lib_id placed
+    offset: Point = (D(0), D(0))
+
+
+def _layout_blocks(
+    before: ProjectModel,
+    after: ProjectModel,
+    library: PartLibrary,
+    templates: TemplateLibrary | None,
+    new_refs: list[str],
+    net_of: Mapping[str, str],
+    connection: Callable[[str | None], str | None],
+) -> list[_LayoutBlock]:
+    """New template instances on this schematic whose template has a stored layout."""
+    blocks: list[_LayoutBlock] = []
+    if templates is None:
+        return blocks
+    for name, spec in sorted(after.instances.items()):
+        if name in before.instances:
+            continue
+        refs = [r for r in spec.components.values() if r in new_refs]
+        if not refs:
+            continue
+        loaded = templates.get(spec.template)
+        if loaded is None or not loaded.definition.layout:
+            continue
+        layout = read_layout(loaded.folder / loaded.definition.layout)
+        lib_ids: dict[str, str] = {}
+        for local, ref in spec.components.items():
+            component = after.components[ref]
+            part = library.get(component.part)
+            lib_id = part.symbol_for(dict(component.params)) if part else None
+            if not lib_id:
+                raise Refusal(f"{ref}: part {component.part} names no KiCad symbol (`symbol:`)")
+            lib_ids[local] = lib_id
+        problems = check_symbols(layout, spec, lib_ids, set(loaded.definition.components))
+        if problems:
+            raise Refusal(f"stored layout of {spec.template}: " + "; ".join(problems))
+        template_nets = {n: [e.pin for e in entries]
+                         for n, entries in loaded.definition.nets.items()}  # fmt: skip
+        names = net_names(template_nets, spec, net_of)
+        for net in names.values():
+            connection(net)
+        blocks.append(_LayoutBlock(name, spec, spec.template, layout, names, refs, lib_ids))
+    return blocks
+
+
+def _place_layout(writer: _Writer, block: _LayoutBlock, after: ProjectModel) -> list[str]:
+    """Emit a stored layout's items, moved by `block.offset`."""
+    dx, dy = block.offset
+    layout = block.layout
+
+    def moved(point: Point) -> Point:
+        return (point[0] + dx, point[1] + dy)
+
+    def key(node: Any) -> str:
+        return f"layout:{block.instance}:{uuid_of(node)}"
+
+    notes: list[str] = []
+    for local, drawn in layout.sch.instances.items():
+        placed = {n: FieldPlacement(moved(f.at), f.angle, f.justify, f.hidden)
+                  for n, f in layout.fields.get(local, {}).items()}  # fmt: skip
+        if drawn.lib_id.startswith("power:"):
+            value = next((p.atoms()[1] for p in drawn.node.children("property")
+                          if p.atoms()[:1] == ["Value"] and len(p.atoms()) > 1), "")  # fmt: skip
+            net = block.names.get(value)
+            if net is None:
+                raise Refusal(f"stored layout of {block.template}: power symbol {value} is not "
+                              "a template net")  # fmt: skip
+            lib_id = writer.power_values.get(net)
+            if lib_id is None:
+                raise Refusal(
+                    f"stored layout of {block.template}: {value} is bound to {net}, which has "
+                    "no power symbol in the schematic; draw a label"
+                )
+            writer.symbol_for(lib_id)
+            pwr = writer.next_power_ref()
+            pwr_props = [("Reference", pwr, False), ("Value", net, True),
+                         ("Footprint", "", False), ("Datasheet", "", False)]  # fmt: skip
+            writer.instance(pwr, lib_id, moved(drawn.at), drawn.angle, pwr_props,
+                            writer.symbol_for(lib_id).pin_numbers, in_bom=False,
+                            placed_fields=placed, mirror=drawn.mirror,
+                            key=key(drawn.node))  # fmt: skip
+            continue
+        if local not in block.spec.components:
+            notes.append(f"{block.instance}: {local} is left out by its parameters; its "
+                         "layout symbol is skipped")  # fmt: skip
+            continue
+        ref = block.spec.components[local]
+        component = after.components[ref]
+        lib_id = block.lib_ids[local]
+        symbol = writer.symbol_for(lib_id)
+        props: list[tuple[str, str, bool]] = [
+            ("Reference", ref, True),
+            ("Value", str(component.value) if component.value is not None else "~", True),
+            ("Footprint", component.footprint or "", False),
+            ("Datasheet", "~", False),
+            ("Puffin_Part", component.part, False),
+            ("Puffin_Board", component.board, False),
+        ]
+        props += [
+            (name.capitalize(), str(v), False) for name, v in sorted(component.params.items())
+        ]
+        writer.instance(ref, lib_id, moved(drawn.at), drawn.angle, props, symbol.pin_numbers,
+                        dnp=component.dnp, placed_fields=placed,
+                        mirror=drawn.mirror)  # fmt: skip
+        notes.append(
+            f"{ref} ({lib_id}) placed from the stored layout at ({fmt(moved(drawn.at)[0])}, "
+            f"{fmt(moved(drawn.at)[1])})" + ("; DNP" if component.dnp else "")
+        )
+    for wire in layout.sch.wires:
+        writer.wire(moved(wire.a), moved(wire.b), key(wire.node))
+    for marker in layout.sch.markers:
+        if marker.kind == "junction":
+            writer.junction(moved(marker.at), key(marker.node))
+        else:
+            writer.no_connect(moved(marker.at), key(marker.node))
+    for label in layout.sch.labels:
+        if label.kind != "label":
+            raise Refusal(f"stored layout of {block.template}: {label.kind} {label.name}; "
+                          "use local labels")  # fmt: skip
+        net = block.names.get(label.name)
+        if net is None:
+            raise Refusal(f"stored layout of {block.template}: label {label.name} is not a "
+                          "template net with a placed pin")  # fmt: skip
+        if net in writer.power_values:
+            # power nets are drawn with their power symbol, as the auto-placer does (KiCad 9
+            # would also join a root-sheet label of the same name): ground down, supplies up
+            outward = 270 if "GND" in net.upper() else 90
+            writer.power(net, moved(label.at), outward, key(label.node))
+            notes.append(f"{block.instance}: label {label.name} drawn as the {net} power symbol")
+            continue
+        effects = label.node.child("effects")
+        justify = effects.child("justify") if effects is not None else None
+        writer.raw_label(net, moved(label.at), label.angle,
+                         " ".join(justify.atoms()) if justify is not None else None,
+                         key(label.node))  # fmt: skip
+    notes.append(f"{block.instance}: placed from {block.template}'s stored layout "
+                 f"({layout.path.name}), moved by ({fmt(dx)}, {fmt(dy)})")  # fmt: skip
+    return notes
+
+
 def _paper(text: str) -> str:
     match = re.search(r'\(paper "([^"]+)"', text)
     return match[1] if match else "A4"
@@ -865,6 +1085,16 @@ def _paper(text: str) -> str:
 
 def _name(net: str) -> str:
     return net[1:] if net.startswith("/") else net
+
+
+def split_names(netlist: Netlist) -> set[str]:
+    """Names that more than one net shares once the sheet path is dropped ("/X" and "X"). Pad
+    comparison goes by name, so two such nets would otherwise look like one."""
+    seen: dict[str, int] = {}
+    for net in netlist.nets:
+        if net.kind != "unconnected":
+            seen[_name(net.name)] = seen.get(_name(net.name), 0) + 1
+    return {name for name, count in seen.items() if count > 1}
 
 
 def verify_additions(
@@ -894,6 +1124,12 @@ def verify_additions(
                 found[(node.ref, node.pin)] = None if net.kind == "unconnected" else _name(net.name)
         return found
 
+    newly_split = sorted(split_names(new) - split_names(old))
+    if newly_split:
+        raise Refusal(
+            f"verification failed: {', '.join(newly_split)} would be more than one net in "
+            "KiCad under one name; nothing was changed"
+        )
     before_nodes, after_nodes = nets(old), nets(new)
     for node, net in before_nodes.items():
         expected = joined.get(node, net)
