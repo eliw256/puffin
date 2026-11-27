@@ -5,7 +5,10 @@
 # A12, B1, B4-B9, B12, and S1 on the four shell pads; two unnamed non-plated locating holes).
 # Signal meanings: USB Type-C Cable and Connector Specification Release 2.5, Table 3-5 (p. 77);
 # its note 2 allows the merged D+ (A6/B6) and D- (A7/B7) pins below.
-# GCT drawing (https://gct.co/files/drawings/usb4105.pdf): TODO(verify), not yet read.
+# GCT USB4105 drawing, revision B (PCN B4, 18/12/23), sheet 1/2: the mating pin/signal table
+# gives the same assignment (A1/A12/B1/B12 GND, A4/A9/B4/B9 VBUS, A5 CC1, B5 CC2, A6/B6 Dp,
+# A7/B7 Dn, A8 SBU1, B8 SBU2) and SHELL = GND. Its recommended layout puts A1/B12, A4/B9, B4/A9
+# and B1/A12 on shared pads, as the KiCad footprint does with coincident pads.
 id: gct/usb4105-gf-a
 kind: connector
 prefix: J
@@ -14,7 +17,7 @@ sources:
   - "KiCad 9.0.0 symbol library, Connector.kicad_sym: USB_C_Receptacle_USB2.0_16P pins"
   - "KiCad 9.0.0 footprint USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal: pad names"
   - "USB Type-C Cable and Connector Specification Release 2.5, Table 3-5, p. 77"
-  - "GCT USB4105 drawing: TODO(verify), not yet read"
+  - "GCT USB4105 drawing, revision B (18/12/23), sheet 1/2: pin/signal table, recommended PCB layout"
 pins:
   VBUS: {numbers: [A4, A9, B4, B9], type: P}
   GND: {numbers: [A1, A12, B1, B12], type: P, rail: gnd}

@@ -298,7 +298,6 @@ def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
     assert template.status() == ("unverified", "never verified")
     assert template.pending_citations == [
         "esp-usb-figure",
-        "receptacle-ds",
         "typec-vbus",
     ]
 
