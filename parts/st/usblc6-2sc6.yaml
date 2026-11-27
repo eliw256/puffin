@@ -1,17 +1,30 @@
 # ST USBLC6-2SC6, ESD protection for two high-speed lines and VBUS, SOT23-6.
-# Pins: ST USBLC6-2 datasheet, Doc ID 11265 Rev 5 (24-Oct-2011), Figure 1 Functional diagram
-# (top view), p. 1: I/O1 on pins 1 and 6, GND 2, I/O2 on pins 3 and 4, VBUS 5. The KiCad 9.0.0
-# stock symbol Power_Protection:USBLC6-2SC6 uses the same numbers. The copy read is the one
-# JLCPCB serves for part C7519; st.com publishes a newer revision.
+# Source: ST datasheet DS4260 Rev 7 (24-Dec-2021), the current st.com revision, supplied by Eli
+# in templates/puffin/usb-c-sink-usb2/docs/DS_usblc6-2.pdf.
+#   - Pins: Functional diagram (top view), p. 1: I/O1 on pins 1 and 6, GND 2, I/O2 on pins 3 and
+#     4, VBUS 5. The KiCad 9.0.0 stock symbol Power_Protection:USBLC6-2SC6 uses the same numbers.
+#   - Ratings: Table 2 Electrical characteristics (Tamb = 25 C), p. 2. Leakage IRM is specified at
+#     VRM = 5.25 V (10 nA typ, 150 nA max); breakdown VBR between VBUS and GND is 6 V minimum at
+#     IR = 1 mA; clamping on any I/O to GND is 12 V max at 1 A and 17 V max at 5 A (8/20 us).
+#     The datasheet gives no separate stand-off or breakdown figure for the I/O pins: they clamp
+#     through the rail-to-rail diodes to VBUS and GND (section 2.3, p. 6), so they carry no rating
+#     here.
+#   - The earlier citation (Doc ID 11265 Rev 5, 2011) has the same Table 2 values; Rev 7 changed
+#     the junction temperature range (now -40 to +150 C).
 id: st/usblc6-2sc6
 kind: protection
 prefix: U
 symbol: "Power_Protection:USBLC6-2SC6"
 sources:
+  - "ST USBLC6-2 datasheet DS4260 Rev 7, 24-Dec-2021: Functional diagram p. 1, Table 2 p. 2, section 2.3 p. 6, Figure 13 p. 9"
   - "KiCad 9.0.0 symbol library, Power_Protection.kicad_sym: USBLC6-2SC6 pins"
-  - "ST USBLC6-2 datasheet, Doc ID 11265 Rev 5, 24-Oct-2011: Figure 1 (p. 1), Figure 14 (p. 8)"
 pins:
   IO1: {numbers: [1, 6], datasheet_name: I/O1}
   IO2: {numbers: [3, 4], datasheet_name: I/O2}
   GND: {numbers: [2], type: P, rail: gnd}
   VBUS: {numbers: [5], datasheet_name: VBUS}
+pin_ratings:
+  VBUS:
+    standoff_v: 5.25
+    breakdown_min_v: 6.0
+    cite: "DS4260 Rev 7, Table 2, p. 2: IRM at VRM = 5.25 V; VBR VBUS-GND 6 V min"

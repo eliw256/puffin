@@ -287,3 +287,33 @@ def test_gct_usb4105_pins_match_its_kicad_footprint() -> None:
     part = PartLibrary().get("gct/usb4105-gf-a")
     assert part is not None
     assert {str(n) for pin in part.pins.values() for n in pin.numbers} == pads
+
+
+def test_protection_pin_ratings(example_path: Path) -> None:
+    project = Project.load(example_path)
+    add(project, "U9", part="st/usblc6-2sc6")
+    project.batch([{"op": "connect", "net": "USBV", "endpoints": ["U9.VBUS"]},
+                   {"op": "connect", "net": "GND", "endpoints": ["U9.GND"]}])  # fmt: skip
+    assert "rating-margin" not in codes(project)  # no declared rail yet: no check
+    project.batch([{"op": "set_rail", "name": "usb", "nominal_v": 5.0, "max_v": 5.25,
+                    "nets": ["USBV"]}])  # fmt: skip
+    assert "rating-margin" not in codes(project)  # VRM 5.25 V covers it
+    project.batch([{"op": "set_rail", "name": "usb", "nominal_v": 5.0, "max_v": 5.5,
+                    "nets": ["USBV"]}])  # fmt: skip
+    assert codes(project)["rating-margin"] == ["components.U9.VBUS"]
+    result = project.batch([{"op": "set_rail", "name": "usb", "nominal_v": 5.0, "max_v": 6.5,
+                             "nets": ["USBV"]}])  # fmt: skip
+    assert not result.ok and result.errors[0].code == "rating"
+    assert "breaks down at 6 V minimum" in result.errors[0].message
+
+
+def test_pin_ratings_must_name_real_pins() -> None:
+    from pydantic import ValidationError
+
+    from puffin.library.models import PartDefinition
+
+    with pytest.raises(ValidationError, match="unknown pins: X"):
+        PartDefinition.model_validate(
+            {"id": "x/y", "kind": "protection", "pins": {"A": {}},
+             "pin_ratings": {"X": {"standoff_v": 5, "cite": "t"}}}
+        )  # fmt: skip

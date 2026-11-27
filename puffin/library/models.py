@@ -114,6 +114,25 @@ class PartParameter(_PartModel):
         return self
 
 
+class PinRating(_PartModel):
+    """Voltage limits of a protection pin, from the datasheet (`cite`).
+
+    `standoff_v` is the highest voltage the pin is specified to sit at without conducting
+    (a TVS's VRWM, or the voltage a leakage figure is specified at). `breakdown_min_v` is the
+    minimum breakdown voltage. Rule `rating` compares both with the rail's declared max_v.
+    """
+
+    standoff_v: float | None = None
+    breakdown_min_v: float | None = None
+    cite: str
+
+    @model_validator(mode="after")
+    def _something(self) -> PinRating:
+        if self.standoff_v is None and self.breakdown_min_v is None:
+            raise ValueError("a pin rating gives standoff_v, breakdown_min_v, or both")
+        return self
+
+
 class PartDocs(_PartModel):
     datasheet: str | None = None
     source_url: str | None = None
@@ -145,11 +164,15 @@ class PartDefinition(_PartModel):
     prefix: str | None = None  # reference designator prefix for new components: R, C, D, J, U
     symbol: str | None = None  # KiCad lib_id Puffin uses when it places this part
     adopt: list[str] = Field(default_factory=list)  # KiCad lib_ids imported as this part
+    pin_ratings: dict[str, PinRating] = Field(default_factory=dict)  # protection pins
 
     @model_validator(mode="after")
     def _descriptions_are_cited(self) -> PartDefinition:
         if any(pin.description for pin in self.pins.values()) and not self.pin_description_cite:
             raise ValueError("pin descriptions need pin_description_cite citing the datasheet")
+        unknown = sorted(set(self.pin_ratings) - set(self.pins))
+        if unknown:
+            raise ValueError(f"pin_ratings name unknown pins: {', '.join(unknown)}")
         noted = [
             name for name, pin in self.pins.items() if pin.description_note and not pin.description
         ]

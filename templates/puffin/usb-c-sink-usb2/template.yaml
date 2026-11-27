@@ -11,9 +11,11 @@
 #     "USB Type-C 2.5 Release 202603", file "USB Type-C Spec R2.5 - March 2026.pdf").
 #     Extract in docs/usb-type-c.md.
 #   - KiCad 9.0.0 stock symbols for the receptacle and the USBLC6-2SC6 (pin numbers only).
-#   - ST USBLC6-2 datasheet, Doc ID 11265 Rev 5 (24-Oct-2011): the copy JLCPCB serves for part
-#     C7519 (st.com refuses automated downloads). st.com now publishes a newer revision; check
-#     the cited figures against it when reviewing. Extract in docs/st-usblc6-2.md.
+#   - ST USBLC6-2 datasheet DS4260 Rev 7 (24-Dec-2021), the current st.com revision, supplied by
+#     Eli as docs/DS_usblc6-2.pdf. (Doc ID 11265 Rev 5 of 2011, read earlier, has the same
+#     pinout, application circuit and Table 2 values.) Extract in docs/st-usblc6-2.md.
+#   - The template review by Eli on 2026-11-27 (citation review-2026-11-27): component choices
+#     that are engineering decisions rather than values from a document.
 #   - GCT USB4105 drawing, revision B (18/12/23): the receptacle chosen by Eli, USB4105-GF-A.
 #     Extract in docs/gct-usb4105.md.
 #   - Espressif guidelines as a PDF, "Release master" built Nov 27, 2026 (revision history up to
@@ -73,15 +75,19 @@ citations:
     location: "Section 3.2.1 Interface Definition, note 11 to Figure 3-1, p. 47"
     note: "the receptacle shell shall be connected to the PCB ground plane"
   usblc6-ds:
-    document: "ST USBLC6-2 datasheet, Doc ID 11265 Rev 5, 24-Oct-2011 (copy from JLCPCB part C7519)"
-    location: "Figure 1 Functional diagram (top view), p. 1"
+    document: "ST USBLC6-2 datasheet DS4260 Rev 7, 24-Dec-2021"
+    location: "Functional diagram (top view), p. 1; Table 2 Electrical characteristics, p. 2"
     url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
-    note: "SOT23-6L: 1 I/O1, 2 GND, 3 I/O2, 4 I/O2, 5 VBUS, 6 I/O1; a newer revision exists at st.com"
+    note: "SOT23-6L: 1 I/O1, 2 GND, 3 I/O2, 4 I/O2, 5 VBUS, 6 I/O1; leakage specified at VRM = 5.25 V, VBR VBUS-GND 6 V min"
   usblc6-app:
-    document: "ST USBLC6-2 datasheet, Doc ID 11265 Rev 5, 24-Oct-2011 (copy from JLCPCB part C7519)"
-    location: "Section 2.5 Figure 14 USB 2.0 port application diagram using USBLC6-2, p. 8; Section 2.3, p. 5"
+    document: "ST USBLC6-2 datasheet DS4260 Rev 7, 24-Dec-2021"
+    location: "Section 2.5 Figure 13 USB 2.0 port application diagram using USBLC6-2, p. 9; Section 2.3, p. 6"
     url: "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
     note: "device side: I/O lines on D+ and D-, VBUS pin to the bus VBUS line, GND pin to GND, plus a capacitor from VBUS to GND (no value given); tracks to the I/O, VBUS and GND pins as short as possible"
+  review-2026-11-27:
+    document: "USB-C template review by Eli, 2026-11-27"
+    location: "items 1 (Rd tolerance), 2 (C_VBUS), 4 (VBUS TVS) and 5 (D+ pull-up)"
+    note: "engineering decisions: 1% Rd parts; C_VBUS 22 uF 16 V X5R/X7R; a dedicated VBUS TVS; a reserved D+ pull-up"
   receptacle-ds:
     document: "GCT USB4105 drawing, revision B (PCN B4, dated 18/12/23), sheet 1/2"
     location: "Mating pin/signal table; Recommended PCB Layout (as viewed from component side)"
@@ -105,8 +111,24 @@ parameters:
     cite: [typec-rd]
     option_cite: {10%: [typec-rd], 20%: [typec-rd]}
     description: >-
-      +/-10% lets the sink detect the source's current advertisement, +/-20% does not; the
-      default keeps that option open
+      the requirement level from Table 4-28: +/-10% lets the sink detect the source's current
+      advertisement, +/-20% does not. Each Rd part's own tolerance must be within it.
+  rd_part_tolerance:
+    type: percent
+    default: 1%
+    cite: [review-2026-11-27]
+    description: tolerance of the Rd resistors fitted; checked against rd_tolerance
+  vbus_c_dielectric:
+    type: choice
+    default: X5R
+    allowed: [X5R, X7R]
+    cite: [review-2026-11-27]
+    option_cite: {X5R: [review-2026-11-27], X7R: [review-2026-11-27]}
+  vbus_tvs_vrwm:
+    type: voltage
+    default: 5.5V
+    cite: [pd-vsafe5v]
+    description: the VBUS TVS's reverse stand-off voltage, at least vSafe5V max (5.5 V)
   series_r:
     type: resistance
     default: 22
@@ -123,6 +145,10 @@ ports:
     max_v: 5.5
     cite: [typec-vbus, pd-vsafe5v]
   GND: {kind: ground, description: board ground}
+  VDD:
+    kind: power
+    description: the MCU's 3.3 V supply, for the reserved D+ pull-up
+    cite: [esp-usb]
   DP:
     kind: signal
     description: D+ into the MCU
@@ -145,14 +171,18 @@ components:
   R_CC1:
     part: generic/resistor
     value: "{rd}"
-    params: {tolerance: "{rd_tolerance}"}
-    cite: [typec-rd, typec-rd-both]
+    params: {tolerance: "{rd_part_tolerance}"}
+    constraints:
+      tolerance: {max: "{rd_tolerance}", cite: [typec-rd]}
+    cite: [typec-rd, typec-rd-both, review-2026-11-27]
     role: CC1 pull-down (Rd)
   R_CC2:
     part: generic/resistor
     value: "{rd}"
-    params: {tolerance: "{rd_tolerance}"}
-    cite: [typec-rd, typec-rd-both]
+    params: {tolerance: "{rd_part_tolerance}"}
+    constraints:
+      tolerance: {max: "{rd_tolerance}", cite: [typec-rd]}
+    cite: [typec-rd, typec-rd-both, review-2026-11-27]
     role: CC2 pull-down (Rd)
   U_ESD:
     part: st/usblc6-2sc6
@@ -182,13 +212,33 @@ components:
     role: D- capacitor to ground, close to the chip, reserved (NC in Espressif's Fig. 10, no value)
   C_VBUS:
     part: generic/capacitor
-    value: 10u
-    cite: [esp-power]
-    role: bulk capacitance at the power entrance (at least 10 uF); voltage rating to be set
+    value: 22u
+    params: {voltage: 16V, dielectric: "{vbus_c_dielectric}"}
+    cite: [esp-power, review-2026-11-27]
+    role: >-
+      bulk capacitance at the power entrance. Espressif's "at least 10 uF" is effective
+      capacitance under DC bias; 22 uF nominal leaves margin for a ceramic's loss at 5 V. The
+      package is the engineer's choice, and its DC-bias curve decides the real value.
+  D_VBUS:
+    part: generic/diode
+    params: {kind: tvs, vrwm: "{vbus_tvs_vrwm}"}
+    constraints:
+      vrwm: {min: 5.5V, cite: [pd-vsafe5v]}
+    cite: [esp-power, review-2026-11-27, pd-vsafe5v]
+    role: >-
+      dedicated VBUS TVS (unidirectional, cathode on VBUS); the part is the engineer's choice,
+      with a stand-off of at least vSafe5V max
+  R_PU:
+    part: generic/resistor
+    dnp: true
+    cite: [esp-usb, review-2026-11-27]
+    role: >-
+      reserved D+ pull-up to 3.3 V: Espressif recommends one if a stable initial level is needed,
+      since USB_D+ toggles at power-up (no value given)
 nets:
-  # Connections to the USBLC6-2SC6 follow ST's Figure 14 (usblc6-app): I/O1 on D+, I/O2 on D-,
-  # VBUS on the bus VBUS line, GND on ground.
-  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1]
+  # Connections to the USBLC6-2SC6 follow ST's Figure 13 (usblc6-app, Rev 7): I/O1 on D+, I/O2
+  # on D-, VBUS on the bus VBUS line, GND on ground.
+  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1, D_VBUS.K]
   GND:
     - J.GND
     - R_CC1.2
@@ -197,12 +247,14 @@ nets:
     - C_DP.2
     - C_DM.2
     - C_VBUS.2
+    - D_VBUS.A
     - J.SHIELD  # shell to ground: typec-shield
   CC1: [J.CC1, R_CC1.1]
   CC2: [J.CC2, R_CC2.1]
   DP_CONN: [J.DP, U_ESD.IO1, R_DP.1]
   DM_CONN: [J.DM, U_ESD.IO2, R_DM.1]
-  DP: [R_DP.2, C_DP.1]
+  DP: [R_DP.2, C_DP.1, R_PU.1]
+  VDD: [R_PU.2]
   DM: [R_DM.2, C_DM.1]
 assignments:
   usb_serial_jtag: {dp: DP, dm: DM}
@@ -214,6 +266,7 @@ notes: >-
   A6/B6 into one D+ pin and A7/B7 into one D- pin, which Table 3-5 note 2 allows when the short
   is close to the receptacle (at most 3.5 mm): a layout requirement for the engineer. Regulation from VBUS to
   3V3 is not part of this template. Footprints for the passives are left to the engineer.
-  ST's Figure 14 also shows a capacitor from VBUS to GND at the device, with no value; C_VBUS
-  (Espressif, at least 10 uF) sits on the same nets, and whether it serves that position is for
-  the reviewer to judge.
+  ST's Figure 13 also shows a capacitor from VBUS to GND at the device, with no value; C_VBUS
+  sits on the same nets.
+  The USBLC6-2SC6's VBUS pin is specified to VRM = 5.25 V, below vSafe5V max (5.5 V); its
+  breakdown is 6 V minimum, so Puffin reports rating-margin rather than an error.

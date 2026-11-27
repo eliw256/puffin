@@ -93,6 +93,15 @@ class Port(_TemplateModel):
         return self
 
 
+class ParamConstraint(_TemplateModel):
+    """A limit a placed component's parameter must meet, e.g. tolerance at most {rd_tolerance}.
+    The bounds may use {param}; they are compared in the part parameter's unit."""
+
+    max: ParamValue | None = None
+    min: ParamValue | None = None
+    cite: list[str] = Field(default_factory=list)
+
+
 class TemplateComponent(_TemplateModel):
     part: str
     value: ParamValue | None = None  # may use {param}
@@ -102,6 +111,7 @@ class TemplateComponent(_TemplateModel):
     cite: list[str] = Field(default_factory=list)
     when: When | None = None
     role: str | None = None  # what it is for, shown in review ("CC1 pull-down (Rd)")
+    constraints: dict[str, ParamConstraint] = Field(default_factory=dict)
 
 
 class NetEntry(_TemplateModel):
@@ -166,6 +176,16 @@ class TemplateDefinition(_TemplateModel):
                 for name in _EXPR.findall(text) if isinstance(text, str) else []:
                     if name not in self.parameters:
                         problems.append(f"component {local} uses unknown parameter {{{name}}}")
+            for name, limit in comp.constraints.items():
+                check_cite(f"component {local} constraint {name}", limit.cite)
+                if limit.max is None and limit.min is None:
+                    problems.append(f"component {local} constraint {name} has no min or max")
+                for bound in (limit.max, limit.min):
+                    for ref in _EXPR.findall(bound) if isinstance(bound, str) else []:
+                        if ref not in self.parameters:
+                            problems.append(
+                                f"component {local} constraint uses unknown parameter {{{ref}}}"
+                            )
             if comp.when and comp.when.param not in self.parameters:
                 problems.append(f"component {local}: when uses unknown parameter {comp.when.param}")
         for name, spec in self.ports.items():

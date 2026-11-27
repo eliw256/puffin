@@ -7,8 +7,8 @@ from pathlib import Path
 
 from puffin.core.issues import Issue
 from puffin.core.models import ProjectModel
-from puffin.library import PartLibrary
-from puffin.templates.instantiate import TEMPLATE_CODES
+from puffin.library import PartLibrary, PartLoadError
+from puffin.templates.instantiate import TEMPLATE_CODES, constraint_problems
 from puffin.templates.loader import TemplateLibrary, TemplateLoadError
 
 
@@ -24,7 +24,7 @@ def template_checker(project_dir: Path) -> Callable[[ProjectModel, PartLibrary],
     """
     library = TemplateLibrary.for_project(project_dir)
 
-    def check(model: ProjectModel, _: PartLibrary) -> list[Issue]:
+    def check(model: ProjectModel, parts: PartLibrary) -> list[Issue]:
         issues: list[Issue] = []
         for name, instance in model.instances.items():
             where = f"instances.{name}"
@@ -46,6 +46,21 @@ def template_checker(project_dir: Path) -> Callable[[ProjectModel, PartLibrary],
                     "review the template's changes; re-place the block if they matter",
                 ))  # fmt: skip
                 continue
+            for local, ref in instance.components.items():
+                component = model.components.get(ref)
+                try:
+                    part = parts.get(component.part) if component else None
+                except PartLoadError:
+                    part = None
+                if component is None or part is None:
+                    continue  # reported by validation
+                values: dict[str, object] = dict(component.params)
+                if component.value is not None:
+                    values["value"] = component.value
+                for problem in constraint_problems(template, local, part, values, instance.params):
+                    issues.append(_issue("template-constraint", f"components.{ref}",
+                                         f"{ref}: {problem}",
+                                         "change the part, or re-place the block"))  # fmt: skip
             status, why = template.status()
             if status != "verified":
                 issues.append(_issue(

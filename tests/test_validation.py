@@ -128,6 +128,17 @@ def rail(max_v: float, nominal_v: float = 3.3, nets: list[str] | None = None) ->
     )
 
 
+def esd() -> Mutator:
+    """A USBLC6-2SC6 with its VBUS pin on net USBV (VRM 5.25 V, VBR 6 V min)."""
+
+    def mutate(data: Data) -> None:
+        data["components"]["U9"] = {"part": "st/usblc6-2sc6", "board": "a"}
+        data["nets"]["USBV"] = ["U9.VBUS"]
+        data["nets"]["GND"] = ["U1.GND", "U9.GND"]
+
+    return mutate
+
+
 def without(field: str) -> Mutator:
     return lambda d: d["components"]["C1"].pop(field)
 
@@ -203,6 +214,10 @@ CASES: dict[str, tuple[Mutator, Mutator]] = {
         chain(cap(), lambda d: d["components"]["C1"].pop("params"), rail(3.6)),
     ),
     "rail-invalid": (rail(3.3), rail(3.0)),
+    "rating-margin": (
+        chain(esd(), rail(5.25, 5.0, ["USBV"])),
+        chain(esd(), rail(5.5, 5.0, ["USBV"])),
+    ),
     "unused-override": (
         chain(use("GPIO0"), override("U1.GPIO0", "strapping")),
         override("U1.GPIO4", "strapping"),

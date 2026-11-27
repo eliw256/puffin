@@ -288,7 +288,7 @@ def test_cli(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
 # --- the bundled USB-C template (under review) ----------------------------------------------
 USB = "puffin/usb-c-sink-usb2"
-USB_BIND = {"DP": "U1.GPIO20", "DM": "U1.GPIO19", "VBUS": "VBUS", "GND": "GND"}
+USB_BIND = {"DP": "U1.GPIO20", "DM": "U1.GPIO19", "VBUS": "VBUS", "GND": "GND", "VDD": "+3V3"}
 
 
 def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
@@ -318,12 +318,47 @@ def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
     )  # fmt: skip
     refs = {c.local: c.ref for c in placed.components}
     assert refs == {"J": "J1", "R_CC1": "R4", "R_CC2": "R5", "U_ESD": "U4", "R_DP": "R6",
-                    "R_DM": "R7", "C_DP": "C5", "C_DM": "C6", "C_VBUS": "C7"}  # fmt: skip
-    assert placed.nets["USB_DP"] == ["R6.2", "C5.1", "U1.GPIO20"]
+                    "R_DM": "R7", "C_DP": "C5", "C_DM": "C6", "C_VBUS": "C7", "D_VBUS": "D1",
+                    "R_PU": "R8"}  # fmt: skip
+    assert placed.nets["USB_DP"] == ["R6.2", "C5.1", "R8.1", "U1.GPIO20"]
+    assert placed.nets["VBUS"] == ["J1.VBUS", "U4.VBUS", "C7.1", "D1.K"]
+    assert placed.nets["+3V3"] == ["R8.2"]
     assert placed.nets["USB_DP_CONN"] == ["J1.DP", "U4.IO1", "R6.1"]
     j1 = next(c for c in placed.components if c.ref == "J1")
     assert (j1.part, j1.value) == ("gct/usb4105-gf-a", "USB4105-GF-A")
     assert "J1.SHIELD" in placed.nets["GND"]
-    assert {c.ref for c in placed.components if c.dnp} == {"C5", "C6"}
+    assert {c.ref for c in placed.components if c.dnp} == {"C5", "C6", "R8"}
+    c7 = next(c for c in placed.components if c.ref == "C7")
+    assert (c7.value, c7.params) == ("22u", {"voltage": "16V", "dielectric": "X5R"})
     result = project.batch(placed.ops, dry_run=True)
     assert result.ok, result.errors
+
+
+def test_usb_rd_tolerance_must_meet_the_spec_level(example_path: Path) -> None:
+    project = Project.load(example_path)
+    loaded = TemplateLibrary().get(USB)
+    assert loaded is not None
+    kw: dict[str, Any] = {"board": "main", "instance": "USB", "bindings": USB_BIND}
+    with pytest.raises(TemplateError) as caught:
+        instantiate(loaded.definition, project.model, project.library, **kw,
+                    params={"rd_part_tolerance": "15%"})  # fmt: skip
+    problems = [(i.code, i.where) for i in caught.value.issues]
+    assert problems == [("template-constraint", "components.R_CC1"),
+                        ("template-constraint", "components.R_CC2")]  # fmt: skip
+    assert "above the limit of 10% (typec-rd)" in caught.value.issues[0].message
+    # 15% parts meet the looser 20% requirement level
+    instantiate(loaded.definition, project.model, project.library, **kw,
+                params={"rd_part_tolerance": "15%", "rd_tolerance": "20%"})  # fmt: skip
+
+
+def test_usb_constraints_are_checked_after_placement(example_path: Path) -> None:
+    service = PuffinService(example_path)
+    proposal = service.propose_template(USB, "main", "USB", USB_BIND)
+    assert proposal["ok"], proposal
+    service.apply_edit(proposal["proposal_id"])
+    project = PuffinService(example_path).project()  # with the template checker
+    r4 = project.model.components["R4"]
+    result = project.batch([{"op": "set_component", "ref": "R4", "part": r4.part, "board": r4.board,
+                             "value": r4.value, "params": {"tolerance": "20%"}}])  # fmt: skip
+    assert not result.ok
+    assert [(e.code, e.where) for e in result.errors] == [("template-constraint", "components.R4")]

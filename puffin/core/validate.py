@@ -23,6 +23,7 @@ RULES: dict[str, Severity] = {
     "pin-net-conflict": Severity.ERROR,
     "rail-invalid": Severity.ERROR,
     "rating": Severity.ERROR,
+    "rating-margin": Severity.WARNING,
     "rating-unknown": Severity.WARNING,
     "signal-on-power-net": Severity.ERROR,
     "signals-shorted": Severity.ERROR,
@@ -519,6 +520,41 @@ class _Validator:
                         f"(max {max_v:g} V) on net {net}",
                         f"use a part rated at least {max_v:g} V",
                     )
+
+            self.check_pin_ratings(ref, part, net_of)
+
+    def check_pin_ratings(self, ref: str, part: PartDefinition, net_of: dict[str, str]) -> None:
+        """A protection pin on a rail: stand-off below the rail's max_v is an error unless the
+        minimum breakdown is still above it (then `rating-margin`: no breakdown, but the
+        datasheet does not specify the pin at that voltage)."""
+        for pin, limits in part.pin_ratings.items():
+            net = net_of.get(f"{ref}.{pin}")
+            rails = [(self.project.rails[r].max_v, r) for r in self.net_rails(net) if
+                     r in self.project.rails] if net else []  # fmt: skip
+            if not rails:
+                continue
+            max_v, rail = max(rails)
+            where = f"components.{ref}.{pin}"
+            standoff, breakdown = limits.standoff_v, limits.breakdown_min_v
+            if breakdown is not None and breakdown < max_v:
+                self.add("rating", where,
+                         f"{ref}.{pin} breaks down at {breakdown:g} V minimum, below rail {rail} "
+                         f"(max {max_v:g} V) on net {net} ({limits.cite})",
+                         "use a protection part that breaks down above max_v")  # fmt: skip
+            elif standoff is not None and standoff < max_v:
+                if breakdown is None:
+                    self.add("rating", where,
+                             f"{ref}.{pin} stand-off is {standoff:g} V, below rail {rail} "
+                             f"(max {max_v:g} V) on net {net}; no breakdown is given "
+                             f"({limits.cite})",
+                             "use a part rated for the rail's max_v")  # fmt: skip
+                else:
+                    self.add("rating-margin", where,
+                             f"{ref}.{pin} is specified up to {standoff:g} V, below rail {rail} "
+                             f"(max {max_v:g} V) on net {net}; breakdown is {breakdown:g} V "
+                             f"minimum, so it does not conduct, but leakage between "
+                             f"{standoff:g} and {max_v:g} V is unspecified ({limits.cite})",
+                             "accept the margin, or use a part specified at max_v")  # fmt: skip
 
 
 def validate(project: ProjectModel, library: PartLibrary) -> list[Issue]:
