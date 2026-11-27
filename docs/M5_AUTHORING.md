@@ -1,0 +1,483 @@
+# M5: schematic authoring, design note
+
+Status: **proposed, awaiting review.** No code until approved.
+
+**Goal:** Puffin authors schematic content instead of only syncing it. It adds components
+(passives included), nets and labels to the graph and writes them into the KiCad schematic. It
+also instantiates reviewed subcircuits (templates) as one proposal. KiCad stays the authority
+for connectivity, and `kicad-cli` verifies every write. Puffin never moves hand-placed items
+unless asked. PCB layout stays out of scope (spec §2.7, §3, §5.3; DECISIONS "Schematic
+authoring").
+
+Facts below come from the frozen fixture (`tests/fixtures/dual-esp32s3-robot`, KiCad 9.0.0
+format) and the installed kicad-cli 9.0.0:
+- The fixture has 4 `Device:C`, 3 `Device:R`, 1 `Switch:SW_Push`, 3 `power:+3V3`, 3 `power:GND`
+  and 2 `power:PWR_FLAG`. All of them are unmanaged today.
+- It has 13 local labels, no global labels and 50 wires. Paper size is A4.
+- 24 of 27 symbols have an empty `Footprint` field. Passive values are `10k`, `100 nF` and `1 µF`.
+- kicad-cli 9 provides `sch export netlist`, `sch export svg` and `sch erc`.
+- The stock libraries ship `Connector:USB_C_Receptacle_USB2.0_16P`,
+  `Power_Protection:USBLC6-2SC6` and `Device:R`/`C`.
+
+---
+
+## a. Passives as managed parts
+
+### Generic part definitions
+
+New bundled parts under `parts/generic/`:
+
+| Part id | Pins | Parameters (`*` = required) |
+|---|---|---|
+| `generic/resistor` | `1`, `2` | `value*` (Ω), `tolerance`, `power` (W), `voltage` (V) |
+| `generic/capacitor` | `1`, `2` | `value*` (F), `voltage*` (V), `dielectric` (C0G, X5R, X7R…), `tolerance` |
+| `generic/capacitor-polarized` | `+`, `-` | as capacitor |
+| `generic/diode` | `A`, `K` | `kind*` (signal, schottky, zener, tvs), `vr` (V), `if` (A), `vbr`/`vc` for TVS |
+| `generic/connector-N` | `1`…`N` | `pitch`, `rating_a` |
+
+These are **generic** because their behaviour comes entirely from the parameters. A part with its
+own pinout and datasheet (an ESD array such as USBLC6-2SC6, or a USB-C receptacle) gets a normal
+datasheet-backed part file with cited pins, exactly like the ESP32-S3.
+
+A part definition gains a `parameters` block: name, unit, required, allowed values, and a
+`symbol` hint (`Device:R`) used when Puffin places it.
+
+### Components
+
+A component gains three optional fields:
+
+```yaml
+components:
+  R7:
+    part: generic/resistor
+    board: main
+    value: 5.1k                    # parsed with SI prefixes and the part's unit
+    params: {tolerance: 1%, power: 0.063}
+    footprint: Resistor_SMD:R_0402_1005Metric
+```
+
+### Validation
+
+New rules, each with a passing and a failing test:
+- `param-missing`: a required parameter is absent.
+- `param-invalid`: a value doesn't parse or isn't an allowed choice.
+- `rating`: a capacitor's `voltage` is below the net's rail voltage. This only works for nets
+  whose rail names a voltage (`3v3`, `5v`). See **Q1**: it relaxes "rails are plain strings,
+  no arithmetic". Rails that don't parse give no rating check, not a guess.
+- `footprint-missing`: a warning, never an error. 24 of 27 fixture symbols have no footprint.
+
+### In the graph
+
+Passives are ordinary components with ordinary endpoints (`R7.1`, `R7.2`).
+- A series resistor now joins two real nets instead of leaving an unmanaged hole. That replaces
+  the M2 "series passive split" warning for managed passives, and removes the backlog item
+  "series passives as pass-through" for them.
+- The block diagram hides passives by default (a toggle shows them) and groups them under the
+  component they serve when a template says so (e.g. "decoupling for U1.3V3").
+
+### Import
+
+- A symbol becomes managed by a `Puffin_Part` field, as today.
+- New: **adoption.** The change set lists unmanaged symbols whose library id maps to a generic
+  part (`Device:R` → `generic/resistor`, `Device:C` → `generic/capacitor`, `Device:D*`,
+  `Connector_Generic:Conn_01xNN`). `puffin import kicad --adopt-passives` (and a checkbox in
+  the UI import review) adds them as components:
+  - `value` comes from the symbol's `Value` field;
+  - `footprint` comes from its `Footprint` field;
+  - write-back adds the `Puffin_Part` field to those symbols (that field and nothing else).
+
+  Adoption is opt-in so an existing project doesn't suddenly gain 24 components on the next
+  import.
+- **Unmanaged stays.** Anything not adopted (buttons, test points, mounting holes, logos) is
+  excluded and counted, as today. The series-passive warning remains for unmanaged passives.
+
+### Generation
+
+- Firmware generation ignores passives: they have no firmware meaning.
+- A BOM view (graph only, no sourcing or pricing, which stay out of scope) lists
+  `part, value, params, footprint, refs`. The review panel uses it (§f).
+
+## b. Templates (subcircuits)
+
+### Location and format
+
+`templates/<namespace>/<name>/` in the project. Bundled templates ship the same way as bundled
+parts (`puffin/_bundled_templates`), and the project's own copy wins.
+
+```
+templates/puffin/usb-c-sink-usb2/
+  template.yaml      # the definition below
+  layout.kicad_sch   # the stored layout: a small schematic drawn in KiCad by the author
+  docs/              # extracted, citable text of the sources (like parts/*/docs)
+```
+
+### `template.yaml` (shape; field names refined in implementation)
+
+```yaml
+id: puffin/usb-c-sink-usb2
+version: 1
+title: USB-C sink, USB 2.0 data
+summary: USB-C receptacle as a sink with Rd on CC1/CC2, ESD on D+/D-/VBUS, VBUS out.
+review:                       # set only by the engineer (puffin template verify)
+  status: unverified          # verified | unverified
+  version: null               # template version that was verified
+  reviewer: null
+  date: null
+  content_sha256: null        # hash of everything except `review`; mismatch => unverified
+  notes: ""
+
+citations:
+  typec-rd:   {document: "USB Type-C Cable and Connector Spec R2.x", location: "TODO(verify)"}
+  esp-usb:    {document: "ESP32-S3 Hardware Design Guidelines", location: "TODO(verify)"}
+  usblc6-pin: {document: "USBLC6-2 datasheet (ST)", location: "TODO(verify)"}
+
+parameters:
+  rd:    {type: resistance, default: 5.1k, allowed: [5.1k], cite: [typec-rd]}
+  rd_tolerance: {type: percent, default: 1%, cite: [typec-rd]}   # spec allows ±20% for Rd
+  series_r: {type: resistance, default: 0, cite: [esp-usb]}      # see g: may be dropped
+
+ports:                        # how the block meets the rest of the design
+  VBUS: {kind: power, direction: out, rail: 5v, description: "VBUS from the receptacle"}
+  GND:  {kind: ground}
+  DP:   {kind: signal, requires: {function: usb_serial_jtag.dp}}
+  DM:   {kind: signal, requires: {function: usb_serial_jtag.dm}}
+
+components:                   # local refs; real refdes allocated at instantiation
+  J:    {part: generic-or-specific/usb-c-receptacle-usb2-16p, cite: [typec-rd]}
+  R_CC1: {part: generic/resistor, value: "{rd}", params: {tolerance: "{rd_tolerance}"}, cite: [typec-rd]}
+  R_CC2: {part: generic/resistor, value: "{rd}", params: {tolerance: "{rd_tolerance}"}, cite: [typec-rd]}
+  U_ESD: {part: st/usblc6-2sc6, cite: [usblc6-pin, esp-usb]}
+
+nets:                         # internal connectivity; port names bind outward
+  VBUS: [J.VBUS, U_ESD.VBUS]
+  GND:  [J.GND, J.SHIELD, R_CC1.2, R_CC2.2, U_ESD.GND]
+  CC1:  [J.CC1, R_CC1.1]
+  CC2:  [J.CC2, R_CC2.1]
+  DP:   [J.DP, U_ESD.IO1]     # J.D+ A6/B6 both
+  DM:   [J.DM, U_ESD.IO2]
+
+assignments:                  # applied to the MCU that DP/DM bind to
+  usb_serial_jtag: {dp: DP, dm: DM}
+
+rules:                        # checked at instantiation, on top of normal validation
+  - port: DP
+    must_bind: mcu_pin        # DP/DM must reach an MCU pin directly
+  - ports: [DP, DM]
+    same_component: true
+  - port: VBUS
+    rail_matches: 5v
+```
+
+Every component value and every parameter default carries `cite`. A template with an uncited
+value fails to load.
+
+### Status and integrity
+
+- `review.content_sha256` covers everything except `review` itself, the layout file and the docs.
+  Any edit makes the template **unverified** automatically. A hand-edited `status: verified`
+  doesn't survive.
+- `puffin template verify <id> --reviewer NAME` is the only way to set it, and it is CLI only.
+  MCP gets no tool for it, the same rule as write-back confirm.
+
+### Instantiation: one proposal
+
+`propose_template(template, board, instance, bindings, params, writeback)` expands into a normal
+op batch and goes through the existing propose → review → apply pipeline. Undo works through
+recorded inverse ops, as today.
+1. **Parameters:** defaults, overridden by `params`, checked against `allowed` and types.
+2. **Refdes allocation:** the next free number per prefix (R, C, D, J, U…). This counts refs in
+   the graph **and** every ref in the board's schematic, managed or not, so a new R4 can never
+   collide with an unmanaged R4. The allocation is deterministic: lowest free numbers, in the
+   template's component order.
+3. **Port binding:** each port binds to an existing net or an endpoint, or creates a new net
+   named `<INSTANCE>_<PORT>`. For example, `DP → U1.GPIO20` joins `U1.GPIO20` to the new net
+   `USB_DP`. Rules are checked here, and failures are errors naming the port and the rule.
+4. **Internal nets** get `<INSTANCE>_<NET>` names (`USB_CC1`).
+5. **Ops:**
+   - `add_component` (with value, params and footprint) for each component;
+   - `connect` for each net;
+   - `assign_pin` for template assignments;
+   - one new op, `add_instance`, which records:
+
+```yaml
+instances:
+  USB:
+    template: puffin/usb-c-sink-usb2
+    version: 1
+    content_sha256: …
+    review: unverified        # snapshot at instantiation
+    params: {rd: 5.1k}
+    bindings: {VBUS: VBUS, GND: GND, DP: U1.GPIO20, DM: U1.GPIO19}
+    components: {J: J1, R_CC1: R4, R_CC2: R5, U_ESD: U4}
+```
+
+The instance record lets the UI group the block, lets `check` warn when the template later
+changes (`template-changed`), and lets the review show what came from where.
+
+**Unverified is always flagged.** A proposal from an unverified template carries a
+`template-unverified` warning that can't be suppressed or overridden. The review panel shows
+it as a banner, and `apply` still works. A verified template whose content hash no longer
+matches is treated as unverified.
+
+## c. Schematic authoring
+
+This extends write-back with a second, separate writer for **additions only**. The pin-move
+writer is unchanged.
+
+### What may be written
+
+- **New symbols:**
+  - instances placed fresh, with refdes, `Value`, `Footprint`, `Puffin_Part` and
+    `Puffin_Board` fields;
+  - the library definition is copied into `lib_symbols` if it isn't already there, resolved
+    through the project `sym-lib-table`, then the KiCad global libraries, and refused if
+    missing.
+- **Labels-only connectivity:**
+  - every new symbol pin that's on a net gets a short stub plus a local label with the net
+    name;
+  - power nets get a power symbol, using the same `lib_id` the schematic already uses for
+    that net (`power:+3V3`, `power:GND`), or a stock one;
+  - unconnected template pins get a `no_connect`;
+  - no wires are drawn between new symbols and existing ones.
+- **Joining existing nets** works only by label name. That's safe for labelled nets and power
+  nets.
+  - An existing **unlabelled** net (`Net-(…)`, e.g. the EN RC nodes) is refused, with the hint
+    "name the net in KiCad first". Adding a label onto an existing wire would touch
+    hand-placed geometry.
+- **Template blocks** keep their stored layout from `layout.kicad_sch`:
+  - symbols, internal wires, labels and no-connects are translated as a unit;
+  - refs are rewritten to the allocated ones, and port labels renamed to the bound net names;
+  - uuids are `uuid5(schematic hash, instance, local item)`, so the same proposal gives the same
+    bytes.
+- **Never:** editing, moving or deleting any existing item, or changing paper size or the
+  title block. Asking for a specific change to an existing item (Q4) is a separate, explicit op.
+
+### The incoming area
+
+- New items go in a region to the right of the bounding box of existing content, on the page
+  if it fits.
+- Each proposal stacks its blocks top to bottom there, on the 1.27 mm grid, with a text note
+  "Added by Puffin, <date>, proposal <id>". The engineer moves things into place in KiCad
+  afterwards.
+- If the page is full, the block goes past the page border, and the review says so with a
+  layout warning. Puffin doesn't resize the page unasked.
+
+### Verification
+
+Verification is the same closed loop as write-back, at propose time:
+- the modified schematic goes to a temp dir with copies of `sym-lib-table` and project libs;
+- kicad-cli exports the netlist;
+- the result must equal the original's connectivity plus exactly the expected new parts and
+  connections, over **all** parts, managed or not;
+- `build_changes(graph after, netlist)` must come back empty;
+- `kicad-cli sch erc` runs before and after, and new ERC violations on new items show up as
+  warnings in the review. Pre-existing violations are ignored.
+
+### Safety
+
+These rules are unchanged from write-back:
+- lock-file refusal at propose and at apply;
+- hashes checked at apply;
+- all-or-nothing apply with rollback;
+- the checkpoint and stacking model;
+- `writeback-unconfirmed` until `puffin writeback confirm`, and restore undoes the lot;
+- root sheet only;
+- no MCP tool for confirm or restore.
+
+## d. Layout quality
+
+### Geometric lint
+
+Lint is deterministic and runs on new items against everything on the sheet:
+- symbol body or field text overlapping another symbol, label or text;
+- label or field text crossing a wire;
+- a wire passing through a pin endpoint it doesn't end at (kicad-cli catches the connection;
+  lint catches the look);
+- a wire or label end off the 1.27 mm grid, or a symbol origin off-grid;
+- dangling stubs, and labels not on a wire end.
+
+Text extents use KiCad's stroke font metrics (glyph advance per character times size). They're
+tested against kicad-cli's SVG output on the fixture, the same way the UI's selection box was
+tested against the browser. Overlap on new items is an **error** that blocks write-back; the
+other checks are warnings.
+
+### Convention rules
+
+These are warnings, each with a reason:
+- power symbols point up and ground symbols point down;
+- inputs sit on the left of a block and outputs on the right, using pin types and template port
+  directions;
+- each decoupling capacitor sits within a set distance of the pin it decouples (templates declare
+  `near: <port or pin>`);
+- labels read left to right.
+
+### Rendered preview
+
+- `kicad-cli sch export svg` of the modified temp schematic, cropped to the incoming area, plus a
+  whole-sheet thumbnail.
+- The SVG is returned by `render_schematic` for the AI and shown in the review panel for the
+  human.
+- PNG rasterizing is optional and only needed if a model can't read SVG (Q5).
+
+### AI layout
+
+- `place` ops reposition **only items created in the current pending checkpoint**. The writer
+  refuses any uuid that existed at the checkpoint.
+- Every `place` reruns lint and verification. AI layout can make a new block tidier, never
+  rearrange the engineer's drawing.
+
+## e. The AI's role
+
+- **Templates:** choose a template, fill parameters and bindings, explain the choice, and cite
+  (template citations come along automatically).
+- **Non-template additions:** a `propose_edit` adding components or nets without a template
+  needs a `rationale` and `cites` on each added component.
+  - It's flagged `unverified-addition` in review, can't be suppressed, and stays visible next
+    to unverified templates.
+- **Status:** the AI never verifies a template, never edits a template's `review`, and never
+  confirms a write-back.
+
+### New MCP tools
+
+| Tool | Purpose |
+|---|---|
+| `list_templates(query?, status?)` | id, title, version, status, ports, parameters |
+| `get_template(id)` | full definition, citations, the layout preview SVG |
+| `propose_template(template, board, instance, bindings, params, writeback)` | one proposal, as in b |
+| `propose_edit` | gains ops `add_component` (value/params/footprint), `place`, `add_instance`; `rationale`/`cites` on additions |
+| `render_schematic(proposal_id?, region?)` | SVG of the current or proposed schematic |
+| `lint_layout(proposal_id?)` | geometric and convention findings |
+| `list_parts(kind?)` / `get_part` | generic and specific parts, with parameters |
+
+The behaviour contract (spec §8) gains the rules already added there.
+
+## f. UI
+
+- **Block diagram:** each board container gets "Add block…". It opens a template picker with
+  search, a status badge (verified with reviewer and date, or **unverified**), and the ports and
+  parameters.
+- **Binding form:**
+  - each port gets a picker of existing nets, or MCU pins filtered by the port's rule (DP shows
+    only pins with `usb_serial_jtag.dp`), or "new net";
+  - parameters show their allowed values and citations;
+  - illegal bindings are refused inline with the rule's reason.
+- **Review panel:** tabs, filled from the proposal:
+  - **Components:** refdes, part, value, footprint, source (template local ref or
+    "AI addition");
+  - **Nets:** added nets and joined nets;
+  - **BOM lines** added;
+  - **Citations:** each value with its document and location;
+  - **Schematic diff:** the text diff;
+  - **Preview:** the rendered SVG crop, with lint findings drawn as outlines.
+
+  Banners for `template-unverified` and `unverified-addition` sit at the top and can't be
+  dismissed. The existing "Puffin only" / "Puffin + schematic" choice applies.
+- The block diagram then shows the instance as a group, with passives folded into it.
+
+## g. First template: USB-C sink with USB 2.0 data (acceptance test)
+
+`puffin/usb-c-sink-usb2`, instantiated on the example's U1, from the UI, as one proposal.
+
+### Contents
+
+- **Receptacle:** `Connector:USB_C_Receptacle_USB2.0_16P` (stock symbol). It needs a part file
+  citing the receptacle pinout:
+  - A6/B6 D+, A7/B7 D−, A5 CC1, B5 CC2;
+  - A4/B4/A9/B9 VBUS, A1/B1/A12/B12 GND, SHIELD.
+
+  Q2: cite the Type-C spec's pin assignment, or a specific receptacle's datasheet?
+- **CC1, CC2:** one Rd pull-down each to GND, so a source sees a sink and supplies default
+  USB power. Cite the Type-C specification's sink Rd requirement. The value expected is 5.1 kΩ,
+  **to be confirmed from the spec text**, along with its tolerance.
+- **ESD:** USBLC6-2SC6 (`Power_Protection:USBLC6-2SC6`) on D+, D− and VBUS. It needs a new
+  datasheet-backed part file. The placement next to the connector is cited from Espressif's
+  ESP32-S3 Hardware Design Guidelines, USB section.
+- **Data:**
+  - D+ → U1.GPIO20 (`usb_serial_jtag.dp`) and D− → U1.GPIO19 (`usb_serial_jtag.dm`). Pin data
+    is already cited from the module datasheet, Table 3-1.
+  - The `usb` flag is exempt for `usb_serial_jtag`, so no override is needed.
+  - Any series resistors or reserved capacitors are included **only if** the Espressif guidelines
+    call for them. Their values come from that text, or they're dropped (Q3).
+- **VBUS:** to the bound power net (`rail: 5v`). The example has no 5 V net today, so the
+  acceptance binds VBUS to a new net `VBUS`. Regulation to 3V3 is out of this template.
+- **Assignments:** `usb_serial_jtag.dp/dm` on U1, applied in the same proposal.
+
+### Citations
+
+Every value and connection above gets a `docs/` extract and a location. No location in this
+note is filled in from memory: each stays `TODO(verify)` until it's read from the document.
+Until then, the template can't load as cited, so it can't pass (rule b).
+
+### Acceptance
+
+1. `list_templates` shows the template as **unverified**.
+2. From the block diagram:
+   - Add block → USB-C sink;
+   - bind DP/DM to U1, VBUS to the new net `VBUS`, GND to `GND`;
+   - choose "Puffin + schematic".
+3. The review shows:
+   - J1, two resistors, the ESD part;
+   - the nets and BOM lines;
+   - citations for every value;
+   - the schematic diff and SVG preview;
+   - layout lint with no errors;
+   - the `template-unverified` banner.
+4. Apply, then check:
+   - kicad-cli verification passed;
+   - `puffin check` shows only `writeback-unconfirmed`;
+   - a real `puffin import kicad --dry-run` is in sync;
+   - `puffin gen` adds the USB assignment to the header.
+5. You review the template and run `puffin template verify`. It counts as verified only then.
+6. Undo and `writeback restore` both return everything to the start.
+
+---
+
+## Steps (after approval)
+
+0. Spec and DECISIONS updated (done with this note).
+1. Generic parts, the `parameters` block, the component fields `value`/`params`/`footprint`,
+   validation rules and BOM view. The `add_component` op gains the fields. Golden round-trip
+   tests.
+2. Import adoption (`--adopt-passives`, UI checkbox), with `Puffin_Part` written to adopted
+   symbols through write-back.
+3. Template format, loader, content hash, `puffin template verify`, instantiation into one op
+   batch, `add_instance`, and the `template-unverified` warning. No schematic writing yet.
+4. Additions writer:
+   - lib_symbols copy, the incoming area, labels and power symbols;
+   - template layout translation and deterministic uuids;
+   - kicad-cli verification, plus the ERC before/after diff.
+5. Layout lint (geometric and convention) and the SVG render.
+6. MCP tools and the contract update.
+7. UI: Add block, the binding form, the review tabs, and instance groups in the block diagram.
+8. Parts and docs for the receptacle and USBLC6-2SC6, the USB-C template and its citations, then
+   the acceptance run. Then your review.
+
+## Tests (planned)
+
+- Every new validation rule passes and fails.
+- Generic part parsing (SI prefixes, units).
+- Refdes allocation counts unmanaged schematic refs.
+- Instantiation is deterministic: same inputs, byte-identical YAML and schematic.
+- Rule failures name the port.
+- An uncited value refuses to load. A changed template becomes unverified.
+- The writer never changes bytes of existing items: a byte-range test like write-back's.
+- A forced verification mismatch writes nothing. The lock file refuses.
+- Joining an unlabelled net is refused.
+- Lint: each geometric rule against a hand-made fixture copy. Text metrics checked against
+  kicad-cli SVG.
+- E2E: the acceptance run in the browser with kicad-cli (skipped without it, and counted).
+
+## Questions for you
+
+1. **Rail voltages for rating checks.** Allow parsing rails of the form `NvN` and `Nv` into
+   volts, only for rating checks? Supply-conflict stays plain-string comparison.
+2. **Receptacle pinout source.** The USB Type-C spec's pin assignment table, or a specific
+   receptacle's datasheet (which also fixes the footprint)?
+3. **USB data-line extras.** Include series resistors or capacitor footprints on D+/D− only if
+   the Espressif guidelines call for them, with their values? Otherwise drop them.
+4. **Explicit edits to existing items.** Leave "move/edit an existing schematic item on request"
+   out of M5 (my proposal), or include a narrow op for it now?
+5. **Preview for the AI.** Is SVG enough, or should `render_schematic` also return a PNG? That
+   would add a rasterizer dependency.
+6. **Adoption default.** Keep `--adopt-passives` opt-in for existing projects, and make it the
+   default for projects created after M5?
