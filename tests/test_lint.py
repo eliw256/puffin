@@ -103,6 +103,7 @@ def test_off_grid() -> None:
     findings = [f for f in lint(text, ORIGINAL) if f.code == "off-grid"]
     assert [f.where for f in findings] == ["wire end"]
     assert "405.5" in findings[0].message
+    assert findings[0].severity == "error"  # blocks write-back, like overlaps
 
 
 def test_power_orientation() -> None:

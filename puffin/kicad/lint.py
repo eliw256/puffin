@@ -2,8 +2,8 @@
 
 Geometric rules look at the drawn result: symbol bodies, text extents, wires and pin ends.
 Convention rules check how parts are drawn. Only items that are new (their uuid is not in the
-original file) are judged; existing items are only obstacles. Overlaps are errors (they block
-write-back); the other findings are warnings.
+original file) are judged; existing items are only obstacles. Overlaps and off-grid items are
+errors (they block write-back); the other findings are warnings.
 
 Text extents model KiCad's stroke font: a line of n characters at size s is (0.95 n + 0.45) s
 wide and 1.45 s tall (brackets and descenders included), measured against kicad-cli's SVG
@@ -31,7 +31,7 @@ LINT_CODES = {
     "text-on-body": "error",
     "text-on-wire": "warning",
     "wire-through-pin": "warning",
-    "off-grid": "warning",
+    "off-grid": "error",  # raised from warning at Eli's request, 2026-11-27
     "power-orientation": "warning",
     "pin-side": "warning",
     "decoupling-far": "warning",

@@ -623,8 +623,9 @@ Until then, the template can't load as cited, so it can't pass (rule b).
 
 - **Lint** (`puffin/kicad/lint.py`) judges only new items: those whose uuid is not in the
   original file.
-  - Errors, which block write-back: `overlap-symbols`, `overlap-text`, `text-on-body`.
-  - Warnings: `text-on-wire`, `wire-through-pin`, `off-grid` (1.27 mm), `power-orientation`,
+  - Errors, which block write-back: `overlap-symbols`, `overlap-text`, `text-on-body`, and
+    `off-grid` (1.27 mm; raised from a warning at Eli's request on 2026-11-27).
+  - Warnings: `text-on-wire`, `wire-through-pin`, `power-orientation`,
     `pin-side` (input and output pins only), `decoupling-far` (capacitors on supply rails, more
     than 25.4 mm from another part's pin on that rail).
   - The text model is (0.95 n + 0.45) s by 1.45 s, checked against kicad-cli's SVG ink.
