@@ -20,6 +20,7 @@ RULES: dict[str, Severity] = {
     "pin-function": Severity.ERROR,
     "param-invalid": Severity.ERROR,
     "param-missing": Severity.ERROR,
+    "part-unchosen": Severity.WARNING,
     "pin-net-conflict": Severity.ERROR,
     "rail-invalid": Severity.ERROR,
     "rating": Severity.ERROR,
@@ -439,6 +440,13 @@ class _Validator:
                             str(exc),
                             f"write it like 4.7k, 100n or 16V ({found.unit})",
                         )
+            if part_unchosen(part, component.value, component.dnp):
+                self.add(
+                    "part-unchosen",
+                    where,
+                    f"{ref} ({part.id}) has no orderable part chosen",
+                    "set `value` to the manufacturer part number",
+                )
             if component.footprint is None:  # a reserved (DNP) part needs its footprint too
                 self.add(
                     "footprint-missing",
@@ -555,6 +563,13 @@ class _Validator:
                              f"minimum, so it does not conduct, but leakage between "
                              f"{standoff:g} and {max_v:g} V is unspecified ({limits.cite})",
                              "accept the margin, or use a part specified at max_v")  # fmt: skip
+
+
+def part_unchosen(part: PartDefinition, value: object, dnp: bool) -> bool:
+    """A fitted generic part whose `value` is a part number (no unit), with none set. Resistors
+    and capacitors are orderable by their values; a diode or connector needs a part number."""
+    spec = part.parameters.get("value")
+    return spec is not None and spec.unit is None and value is None and not dnp
 
 
 def validate(project: ProjectModel, library: PartLibrary) -> list[Issue]:

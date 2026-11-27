@@ -317,3 +317,29 @@ def test_pin_ratings_must_name_real_pins() -> None:
             {"id": "x/y", "kind": "protection", "pins": {"A": {}},
              "pin_ratings": {"X": {"standoff_v": 5, "cite": "t"}}}
         )  # fmt: skip
+
+
+def test_unchosen_parts_are_flagged_in_check_and_bom(example_path: Path) -> None:
+    project = Project.load(example_path)
+    add(project, "D9", part="generic/diode", params={"kind": "tvs"}, footprint="D_SMA")
+    add(project, "D10", part="generic/diode", params={"kind": "tvs"}, footprint="D_SMA", dnp=True)
+    add(project, "R9", part="generic/resistor", value="10k", footprint="R_0402")
+    assert codes(project)["part-unchosen"] == ["components.D9"]  # fitted, no part number
+    flags = {line["refs"][0]: line["flags"] for line in bom(project.model, library=project.library)}
+    assert flags["D9"] == ["part not chosen"]
+    assert flags["D10"] == [] and flags["R9"] == []  # DNP is not ordered; a 10k is orderable
+    assert all(line["flags"] == [] for line in bom(project.model))  # no library, no flags
+    chosen = {"op": "set_component", "ref": "D9", "part": "generic/diode", "board": "main",
+              "value": "SMF5.0A", "params": {"kind": "tvs"}, "footprint": "D_SMA"}  # fmt: skip
+    project.batch([chosen])
+    assert "part-unchosen" not in codes(project)
+
+
+def test_cli_bom_shows_the_flag(example_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from puffin.cli.main import main
+
+    project = Project.load(example_path)
+    add(project, "D9", part="generic/diode", params={"kind": "tvs"}, footprint="D_SMA")
+    project.save()
+    assert main(["show", str(example_path), "--bom"]) == 0
+    assert "[PART NOT CHOSEN]" in capsys.readouterr().out

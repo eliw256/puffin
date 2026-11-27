@@ -362,3 +362,13 @@ def test_usb_constraints_are_checked_after_placement(example_path: Path) -> None
                              "value": r4.value, "params": {"tolerance": "20%"}}])  # fmt: skip
     assert not result.ok
     assert [(e.code, e.where) for e in result.errors] == [("template-constraint", "components.R4")]
+
+
+def test_usb_tvs_is_flagged_part_not_chosen(example_path: Path) -> None:
+    proposal = PuffinService(example_path).propose_template(USB, "main", "USB", USB_BIND)
+    assert proposal["ok"]
+    tvs = next(line for line in proposal["bom"] if "D1" in line["refs"])
+    assert tvs["flags"] == ["part not chosen"]
+    assert ("part-unchosen", "components.D1") in {
+        (w["code"], w["where"]) for w in proposal["warnings"]
+    }

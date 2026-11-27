@@ -686,7 +686,7 @@ class PuffinService:
                                      additions=note if writeback else None)  # fmt: skip
         response["template"] = placed.to_dict()
         response["bom"] = [
-            line for line in bom(_after_model(project, placed.ops))
+            line for line in bom(_after_model(project, placed.ops), library=project.library)
             if any(ref in line["refs"] for ref in (c.ref for c in placed.components))
         ]  # fmt: skip
         return response

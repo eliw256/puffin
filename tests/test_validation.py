@@ -128,6 +128,21 @@ def rail(max_v: float, nominal_v: float = 3.3, nets: list[str] | None = None) ->
     )
 
 
+def tvs(**extra: Any) -> Mutator:
+    """A generic TVS diode on GND; `value` is its part number."""
+
+    def mutate(data: Data) -> None:
+        data["components"]["D9"] = {
+            "part": "generic/diode",
+            "board": "a",
+            "params": {"kind": "tvs"},
+            "footprint": "Diode_SMD:D_SMA",
+            **extra,
+        }
+
+    return mutate
+
+
 def esd() -> Mutator:
     """A USBLC6-2SC6 with its VBUS pin on net USBV (VRM 5.25 V, VBR 6 V min)."""
 
@@ -209,6 +224,7 @@ CASES: dict[str, tuple[Mutator, Mutator]] = {
     "param-invalid": (cap("4.7u"), cap("4.7 furlongs")),
     "footprint-missing": (cap(), chain(cap(), without("footprint"))),
     "rating": (chain(cap(voltage="4V"), rail(3.6)), chain(cap(voltage="3.3V"), rail(3.6))),
+    "part-unchosen": (tvs(value="SMF5.0A"), tvs()),
     "rating-unknown": (
         chain(cap(), lambda d: d["components"]["C1"].pop("params")),
         chain(cap(), lambda d: d["components"]["C1"].pop("params"), rail(3.6)),

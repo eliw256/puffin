@@ -81,7 +81,7 @@ def cmd_show(project: Project, args: argparse.Namespace) -> int:
         print(f"puffin: unknown board '{args.board}' (boards: {known})", file=sys.stderr)
         return 2
     if args.bom:
-        lines = bom(project.model, args.board)
+        lines = bom(project.model, args.board, project.library)
         if args.json:
             print(json.dumps(lines, indent=2))
         for line in [] if args.json else lines:
@@ -92,6 +92,7 @@ def cmd_show(project: Project, args: argparse.Namespace) -> int:
                 f"{line['footprint'] or '(no footprint)'}"
                 + (f"  [{extras}]" if extras else "")
                 + ("  DNP" if line["dnp"] else "")
+                + "".join(f"  [{flag.upper()}]" for flag in line["flags"])
             )
         return 0
     data = board_view(project.model, args.board)

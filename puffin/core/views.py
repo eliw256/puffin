@@ -6,6 +6,8 @@ import re
 from typing import Any
 
 from puffin.core.models import ProjectModel, split_endpoint
+from puffin.core.validate import part_unchosen
+from puffin.library import PartLibrary, PartLoadError
 
 
 def board_view(model: ProjectModel, board: str | None) -> dict[str, Any]:
@@ -51,7 +53,9 @@ def _natural(ref: str) -> tuple[str, int, str]:
     return head, int(number) if number else -1, tail
 
 
-def bom(model: ProjectModel, board: str | None = None) -> list[dict[str, Any]]:
+def bom(
+    model: ProjectModel, board: str | None = None, library: PartLibrary | None = None
+) -> list[dict[str, Any]]:
     """Bill of materials from the graph: one line per identical (part, value, params,
     footprint, dnp), with its refs in natural order. No sourcing or pricing (spec §3)."""
     lines: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -76,6 +80,14 @@ def bom(model: ProjectModel, board: str | None = None) -> list[dict[str, Any]]:
     for line in lines.values():
         line["refs"].sort(key=_natural)
         line["quantity"] = len(line["refs"])
+        line["flags"] = []
+        if library is not None:
+            try:
+                part = library.get(line["part"])
+            except PartLoadError:
+                part = None
+            if part is not None and part_unchosen(part, line["value"], line["dnp"]):
+                line["flags"].append("part not chosen")
         result.append(line)
     result.sort(key=lambda line: (line["part"], str(line["value"]), _natural(line["refs"][0])))
     return result
