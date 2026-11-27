@@ -29,7 +29,7 @@ class PartPin(_PartModel):
     rails on one net is a `supply-conflict` error; power pins without a rail are not checked.
     """
 
-    numbers: list[int] = Field(default_factory=list)
+    numbers: list[int | str] = Field(default_factory=list)  # pads; strings for A6-style numbers
     datasheet_name: str | None = None
     description: str | None = None  # verbatim from the datasheet; see pin_description_cite
     description_note: str | None = None  # a table note appended to the description, e.g. "note b"
@@ -86,6 +86,34 @@ class FlagPolicy(_PartModel):
     exempt_peripherals: list[str] = Field(default_factory=list)
 
 
+UNIT_NAMES = ("ohm", "F", "V", "W", "A", "%")
+
+
+class PartParameter(_PartModel):
+    """A value a component of this part must or may carry (generic parts: resistor, ...).
+
+    `unit` makes the value a quantity parsed with SI prefixes; `allowed` restricts it to a list
+    of choices instead. `rating: true` marks a voltage rating checked against the highest
+    declared `max_v` of the rails on the component's nets (rule `rating`).
+    """
+
+    unit: str | None = None
+    required: bool = False
+    allowed: list[str] = Field(default_factory=list)
+    rating: bool = False
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> PartParameter:
+        if self.unit is not None and self.unit not in UNIT_NAMES:
+            raise ValueError(f"unit '{self.unit}' must be one of {', '.join(UNIT_NAMES)}")
+        if self.unit is not None and self.allowed:
+            raise ValueError("a parameter has either a unit or allowed choices, not both")
+        if self.rating and self.unit != "V":
+            raise ValueError("rating: true is only for voltage parameters (unit: V)")
+        return self
+
+
 class PartDocs(_PartModel):
     datasheet: str | None = None
     source_url: str | None = None
@@ -113,6 +141,10 @@ class PartDefinition(_PartModel):
     sources: list[str] = Field(default_factory=list)
     pin_description_cite: DescriptionCite | None = None  # where pin descriptions were copied from
     timing: dict[str, Any] = Field(default_factory=dict)
+    parameters: dict[str, PartParameter] = Field(default_factory=dict)  # generic parts
+    prefix: str | None = None  # reference designator prefix for new components: R, C, D, J, U
+    symbol: str | None = None  # KiCad lib_id Puffin uses when it places this part
+    adopt: list[str] = Field(default_factory=list)  # KiCad lib_ids imported as this part
 
     @model_validator(mode="after")
     def _descriptions_are_cited(self) -> PartDefinition:

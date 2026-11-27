@@ -51,10 +51,33 @@ class Board(_GraphModel):
     firmware: Firmware | None = None
 
 
+ParamValue = str | int | float
+
+
 class Component(_GraphModel):
     part: str
     board: str
     variant: str | None = None
+    value: ParamValue | None = None  # the KiCad Value field; the `value` parameter of its part
+    params: dict[str, ParamValue] = Field(default_factory=dict)  # other part parameters
+    footprint: str | None = None  # KiCad footprint id, e.g. Resistor_SMD:R_0402_1005Metric
+    dnp: bool = False  # do not populate (KiCad's DNP attribute)
+
+
+class Rail(_GraphModel):
+    """A supply rail's declared voltages (never parsed from its name).
+
+    A net is on the rail when a power pin on it names the rail (`rail:` in the part file) or
+    when the net is listed in `nets`. `max_v` is what voltage ratings are checked against.
+    """
+
+    nominal_v: float
+    max_v: float
+    nets: list[str] = Field(default_factory=list)
+
+
+class Settings(_GraphModel):
+    adopt_passives: bool = False  # import adopts passives (Device:R, Device:C, ...) as components
 
 
 class Constraint(_GraphModel):
@@ -78,6 +101,8 @@ class ProjectModel(_GraphModel):
     constraints: list[Constraint] = Field(default_factory=list)
     overrides: list[Override] = Field(default_factory=list)
     intent: dict[str, str] = Field(default_factory=dict)
+    rails: dict[str, Rail] = Field(default_factory=dict)
+    settings: Settings = Field(default_factory=Settings)
 
     @field_validator("puffin", mode="before")
     @classmethod

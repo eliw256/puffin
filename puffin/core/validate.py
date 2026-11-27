@@ -7,16 +7,22 @@ from dataclasses import dataclass
 
 from puffin.core.issues import Issue, Severity, sort_issues
 from puffin.core.models import ProjectModel, split_endpoint
+from puffin.core.units import format_quantity, parse_quantity
 from puffin.library import PartDefinition, PartLibrary, PartLoadError
 
 RULES: dict[str, Severity] = {
     "assignment-unconnected": Severity.ERROR,
     "firmware-mcu-board": Severity.ERROR,
+    "footprint-missing": Severity.WARNING,
     "flagged-pin": Severity.ERROR,
     "invalid-part": Severity.ERROR,
     "pin-double-assigned": Severity.ERROR,
     "pin-function": Severity.ERROR,
+    "param-invalid": Severity.ERROR,
+    "param-missing": Severity.ERROR,
     "pin-net-conflict": Severity.ERROR,
+    "rail-invalid": Severity.ERROR,
+    "rating": Severity.ERROR,
     "signal-on-power-net": Severity.ERROR,
     "signals-shorted": Severity.ERROR,
     "supply-conflict": Severity.ERROR,
@@ -79,6 +85,9 @@ class _Validator:
         self.check_assignments()
         self.check_constraints()
         self.check_flags()
+        self.check_parameters()
+        self.check_rails()
+        self.check_ratings()
         return sort_issues(self.issues)
 
     def check_components(self) -> None:
@@ -182,15 +191,24 @@ class _Validator:
                     "disconnect it from all but one net",
                 )
 
-    def check_supply(self, net: str, endpoints: list[str]) -> None:
-        """A net may carry at most one supply rail; power pins without a rail are skipped."""
+    def net_rails(self, net: str) -> dict[str, list[str]]:
+        """Rails on a net, each with what puts it there: power pins, or `rails.<r>.nets`."""
         rails: dict[str, list[str]] = defaultdict(list)
-        for endpoint in dict.fromkeys(endpoints):
+        for endpoint in dict.fromkeys(self.project.nets.get(net, [])):
             ref, pin = split_endpoint(endpoint)
             part = self.parts.get(ref)
             definition = part.pins.get(pin) if part else None
             if definition is not None and definition.is_power and definition.rail:
                 rails[definition.rail].append(endpoint)
+        for name, rail in self.project.rails.items():
+            if net in rail.nets:
+                rails[name].append(f"rails.{name}")
+        return rails
+
+    def check_supply(self, net: str, endpoints: list[str]) -> None:
+        """A net may carry at most one supply rail; power pins without a rail are skipped.
+        Rails are compared as plain names; declared voltages play no part here."""
+        rails = self.net_rails(net)
         if len(rails) > 1:
             joined = " and ".join(
                 f"{rail} ({', '.join(pins)})" for rail, pins in sorted(rails.items())
@@ -344,6 +362,131 @@ class _Validator:
                     f"override '{override.allow}' on {override.pin} has no effect",
                     "remove it, or check the pin and flag name",
                 )
+
+    def check_parameters(self) -> None:
+        """Generic parts' values: required ones present, each one parseable or allowed."""
+        for ref, component in self.project.components.items():
+            part = self.parts.get(ref)
+            if part is None:
+                continue
+            where = f"components.{ref}"
+            given: dict[str, object] = dict(component.params)
+            if component.value is not None:
+                if "value" in given:
+                    self.add(
+                        "param-invalid",
+                        f"{where}.params.value",
+                        "value is given twice, as `value` and as `params.value`",
+                        "keep `value` and remove `params.value`",
+                    )
+                given["value"] = component.value
+            if not part.parameters:
+                extra = sorted(component.params)
+                if extra:
+                    self.add(
+                        "param-invalid",
+                        f"{where}.params",
+                        f"{part.id} takes no parameters (got {', '.join(extra)})",
+                        "remove `params`, or use a part that defines these parameters",
+                    )
+                continue
+            for name, spec in part.parameters.items():
+                if spec.required and name not in given:
+                    self.add(
+                        "param-missing",
+                        f"{where}.{'value' if name == 'value' else 'params.' + name}",
+                        f"{ref} ({part.id}) needs `{name}`"
+                        + (f" in {spec.unit}" if spec.unit else ""),
+                        f"set {name}"
+                        + (f", e.g. one of {', '.join(spec.allowed)}" if spec.allowed else ""),
+                    )
+            for name, raw in given.items():
+                at = f"{where}.{'value' if name == 'value' else 'params.' + name}"
+                found = part.parameters.get(name)
+                if found is None:
+                    self.add(
+                        "param-invalid",
+                        at,
+                        f"{part.id} has no parameter `{name}`",
+                        "use one of: " + ", ".join(part.parameters),
+                    )
+                elif found.allowed:
+                    if str(raw) not in found.allowed:
+                        self.add(
+                            "param-invalid",
+                            at,
+                            f"`{name}` is '{raw}', not one of {', '.join(found.allowed)}",
+                            f"choose one of: {', '.join(found.allowed)}",
+                        )
+                elif found.unit is not None:
+                    try:
+                        parse_quantity(raw, found.unit)  # type: ignore[arg-type]
+                    except ValueError as exc:
+                        self.add(
+                            "param-invalid",
+                            at,
+                            str(exc),
+                            f"write it like 4.7k, 100n or 16V ({found.unit})",
+                        )
+            if component.footprint is None and not component.dnp:
+                self.add(
+                    "footprint-missing",
+                    where,
+                    f"{ref} ({part.id}) has no footprint",
+                    "set `footprint`, e.g. Resistor_SMD:R_0402_1005Metric",
+                )
+
+    def check_rails(self) -> None:
+        for name, rail in self.project.rails.items():
+            where = f"rails.{name}"
+            if rail.max_v < rail.nominal_v:
+                self.add(
+                    "rail-invalid",
+                    where,
+                    f"max_v {rail.max_v} V is below nominal_v {rail.nominal_v} V",
+                    "max_v is the highest voltage the rail reaches; it is at least nominal_v",
+                )
+            for net in rail.nets:
+                if net not in self.project.nets:
+                    self.add(
+                        "unknown-net",
+                        f"{where}.nets",
+                        f"net '{net}' is not defined",
+                        "list nets that exist, or remove it",
+                    )
+
+    def check_ratings(self) -> None:
+        """A voltage rating (`rating: true` parameter) must cover the highest declared max_v of
+        any rail on the component's nets. Rails without declared voltages are not checked."""
+        net_of: dict[str, str] = {ep: nets[0] for ep, nets in self.nets_by_pin.items()}
+        for ref, component in self.project.components.items():
+            part = self.parts.get(ref)
+            if part is None:
+                continue
+            for name, spec in part.parameters.items():
+                raw = component.value if name == "value" else component.params.get(name)
+                if not spec.rating or raw is None:
+                    continue
+                try:
+                    rating = parse_quantity(raw, "V")
+                except ValueError:
+                    continue  # reported by check_parameters
+                worst: tuple[float, str, str] | None = None
+                for pin in part.pins:
+                    net = net_of.get(f"{ref}.{pin}")
+                    for rail_name in self.net_rails(net) if net else {}:
+                        rail = self.project.rails.get(rail_name)
+                        if rail is not None and (worst is None or rail.max_v > worst[0]):
+                            worst = (rail.max_v, rail_name, net or "")
+                if worst is not None and float(rating) < worst[0]:
+                    max_v, rail_name, net = worst
+                    self.add(
+                        "rating",
+                        f"components.{ref}.params.{name}",
+                        f"{ref} is rated {format_quantity(rating, 'V')}, below rail {rail_name} "
+                        f"(max {max_v:g} V) on net {net}",
+                        f"use a part rated at least {max_v:g} V",
+                    )
 
 
 def validate(project: ProjectModel, library: PartLibrary) -> list[Issue]:

@@ -1,0 +1,16 @@
+# Generic bidirectional TVS diode. Pin numbers follow the KiCad 9.0.0 Device:D_TVS symbol
+# (pins A1 = 1, A2 = 2).
+id: generic/tvs-bidirectional
+kind: diode
+prefix: D
+symbol: "Device:D_TVS"
+adopt: ["Device:D_TVS", "Device:D_TVS_Small"]
+sources:
+  - "KiCad 9.0.0 symbol library, Device.kicad_sym: Device:D_TVS pin 1 A1, pin 2 A2 (passive)"
+parameters:
+  value: {description: part number or marking}
+  vrwm: {unit: V, required: true, rating: true, description: reverse standoff voltage}
+  vc: {unit: V, description: clamping voltage}
+pins:
+  A1: {numbers: [1], type: passive}
+  A2: {numbers: [2], type: passive}

@@ -1,0 +1,16 @@
+# Generic resistor. Pin numbers follow the KiCad 9.0.0 Device:R symbol (pins 1 and 2).
+id: generic/resistor
+kind: resistor
+prefix: R
+symbol: "Device:R"
+adopt: ["Device:R", "Device:R_Small", "Device:R_US", "Device:R_Small_US"]
+sources:
+  - "KiCad 9.0.0 symbol library, Device.kicad_sym: Device:R pins 1, 2 (passive)"
+parameters:
+  value: {unit: ohm, required: true, description: resistance}
+  tolerance: {unit: "%"}
+  power: {unit: W, description: power rating}
+  voltage: {unit: V, description: maximum working voltage}
+pins:
+  "1": {numbers: [1], type: passive}
+  "2": {numbers: [2], type: passive}

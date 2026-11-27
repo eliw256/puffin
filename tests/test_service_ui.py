@@ -135,7 +135,25 @@ ROUND_TRIPS: dict[str, list[dict[str, Any]]] = {
     "add_override": [{"op": "add_override", "pin": "U1.GPIO3", "allow": "strapping",
                       "note": "test"}],
     "remove_override": [{"op": "remove_override", "pin": "U1.GPIO0", "allow": "strapping"}],
+    "set_rail": [{"op": "set_rail", "name": "3v3", "nominal_v": 3.3, "max_v": 3.6}],
+    "remove_rail": [{"op": "set_rail", "name": "5v", "nominal_v": 5.0, "max_v": 5.5,
+                     "nets": ["+3V3"]},
+                    {"op": "remove_rail", "name": "5v"}],
 }  # fmt: skip
+
+
+def test_component_fields_round_trip_through_undo(example_path: Path) -> None:
+    project = Project.load(example_path)
+    add = [{"op": "add_component", "ref": "R9", "part": "generic/resistor", "board": "main",
+            "value": "5.1k", "params": {"tolerance": "1%"},
+            "footprint": "Resistor_SMD:R_0402_1005Metric", "dnp": True}]  # fmt: skip
+    assert project.batch(add).ok
+    removal = [{"op": "remove_component", "ref": "R9"}]
+    inverse = project.inverse(removal)
+    assert inverse == [{"op": "add_component", "ref": "R9", "part": "generic/resistor",
+                        "board": "main", "value": "5.1k", "params": {"tolerance": "1%"},
+                        "footprint": "Resistor_SMD:R_0402_1005Metric", "dnp": True,
+                        "variant": None}]  # fmt: skip
 
 
 def test_every_operation_has_a_round_trip_case() -> None:

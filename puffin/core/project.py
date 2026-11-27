@@ -367,6 +367,8 @@ class Op:
             "move_pin": "{component}.{from_pin}->{to_pin}",
             "add_override": "{pin}",
             "remove_override": "{pin}",
+            "set_rail": "{name}",
+            "remove_rail": "{name}",
         }.get(self.op, "")
         try:
             return f"{self.op}({subject.format(**a)})"
@@ -385,8 +387,13 @@ def _inverse_of(model: ProjectModel, op: Op) -> list[dict[str, Any]]:
             if old is None:
                 return [{"op": "remove_component", "ref": a["ref"]}]
             return [{"op": "set_component" if op.op == "set_component" else "add_component",
-                     "ref": a["ref"], "part": old.part, "board": old.board,
+                     "ref": a["ref"], **old.model_dump(exclude_defaults=True),
                      "variant": old.variant}]  # fmt: skip
+        case "set_rail" | "remove_rail":
+            rail = model.rails.get(a["name"])
+            if rail is None:
+                return [{"op": "remove_rail", "name": a["name"]}]
+            return [{"op": "set_rail", "name": a["name"], **rail.model_dump()}]
         case "connect":
             return [{"op": "disconnect", "net": a["net"], "endpoints": list(a["endpoints"])}]
         case "disconnect":
@@ -429,33 +436,97 @@ def _apply(document: Any, op: Op) -> None:
     function(document, **op.args)
 
 
+_OPTIONAL_FIELDS = ("variant", "value", "params", "footprint", "dnp")
+
+
+def _component_fields(
+    variant: str | None,
+    value: Any,
+    params: Mapping[str, Any] | None,
+    footprint: str | None,
+    dnp: bool,
+) -> dict[str, Any]:
+    """The optional component fields worth writing (defaults are left out of the file)."""
+    fields: dict[str, Any] = {}
+    if variant is not None:
+        fields["variant"] = variant
+    if value is not None:
+        fields["value"] = value
+    if params:
+        fields["params"] = CommentedMap(sorted(params.items()))
+        fields["params"].fa.set_flow_style()
+    if footprint is not None:
+        fields["footprint"] = footprint
+    if dnp:
+        fields["dnp"] = True
+    return fields
+
+
 def _add_component(
-    document: Any, ref: str, part: str, board: str, variant: str | None = None
+    document: Any,
+    ref: str,
+    part: str,
+    board: str,
+    variant: str | None = None,
+    value: Any = None,
+    params: Mapping[str, Any] | None = None,
+    footprint: str | None = None,
+    dnp: bool = False,
 ) -> None:
     components = _section(document, "components", CommentedMap)
     if ref in components:
         raise _Rejected(f"component '{ref}' already exists", "choose another reference")
     entry = CommentedMap(part=part, board=board)
-    if variant is not None:
-        entry["variant"] = variant
+    entry.update(_component_fields(variant, value, params, footprint, dnp))
     yamlio.append_item(components, ref, entry)
 
 
 def _set_component(
-    document: Any, ref: str, part: str, board: str, variant: str | None = None
+    document: Any,
+    ref: str,
+    part: str,
+    board: str,
+    variant: str | None = None,
+    value: Any = None,
+    params: Mapping[str, Any] | None = None,
+    footprint: str | None = None,
+    dnp: bool = False,
 ) -> None:
-    """Create the component, or update part, board and variant in place."""
+    """Create the component, or set every field in place (an omitted optional field is removed)."""
     components = _section(document, "components", CommentedMap)
     entry = components.get(ref)
     if entry is None:
-        _add_component(document, ref, part, board, variant)
+        _add_component(document, ref, part, board, variant, value, params, footprint, dnp)
         return
     entry["part"] = part
     entry["board"] = board
-    if variant is not None:
-        entry["variant"] = variant
-    elif "variant" in entry:
-        yamlio.remove_item(entry, "variant")
+    fields = _component_fields(variant, value, params, footprint, dnp)
+    for name in _OPTIONAL_FIELDS:
+        if name in fields:
+            entry[name] = fields[name]
+        elif name in entry:
+            yamlio.remove_item(entry, name)
+
+
+def _set_rail(
+    document: Any, name: str, nominal_v: float, max_v: float, nets: list[str] | None = None
+) -> None:
+    """Declare a rail's voltages (and nets listed explicitly), creating or replacing it."""
+    rails = _section(document, "rails", CommentedMap)
+    entry = CommentedMap(nominal_v=nominal_v, max_v=max_v)
+    if nets:
+        entry["nets"] = yamlio.flow_seq(list(nets))
+    if name in rails:
+        rails[name] = entry
+    else:
+        yamlio.append_item(rails, name, entry)
+
+
+def _remove_rail(document: Any, name: str) -> None:
+    rails = document.get("rails") or {}
+    if name not in rails:
+        raise _Rejected(f"rail '{name}' is not declared")
+    yamlio.remove_item(rails, name)
 
 
 def _remove_component(document: Any, ref: str) -> None:
@@ -638,10 +709,12 @@ OPERATIONS: dict[str, Callable[..., None]] = {
     "remove_component": _remove_component,
     "remove_net": _remove_net,
     "remove_override": _remove_override,
+    "remove_rail": _remove_rail,
     "rename_net": _rename_net,
     "set_assignment_pin": _set_assignment_pin,
     "set_component": _set_component,
     "set_net": _set_net,
+    "set_rail": _set_rail,
     "unassign_pin": _unassign_pin,
 }
 """Every operation `Project.batch` accepts, by name."""

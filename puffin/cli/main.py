@@ -11,7 +11,7 @@ from typing import Any
 from puffin import __version__
 from puffin.cli import edit, gen, importer
 from puffin.core import Issue, Project, ProjectLoadError, Severity, sort_issues
-from puffin.core.views import board_view
+from puffin.core.views import board_view, bom
 from puffin.generators import check_generation
 from puffin.kicad.state import drift_issues
 
@@ -78,6 +78,20 @@ def cmd_show(project: Project, args: argparse.Namespace) -> int:
         known = ", ".join(sorted(project.model.boards)) or "none"
         print(f"puffin: unknown board '{args.board}' (boards: {known})", file=sys.stderr)
         return 2
+    if args.bom:
+        lines = bom(project.model, args.board)
+        if args.json:
+            print(json.dumps(lines, indent=2))
+        for line in [] if args.json else lines:
+            extras = ", ".join(f"{k}={v}" for k, v in line["params"].items())
+            print(
+                f"{line['quantity']:>3}  {', '.join(line['refs']):<16} {line['part']:<28} "
+                f"{line['value'] if line['value'] is not None else '-':<10} "
+                f"{line['footprint'] or '(no footprint)'}"
+                + (f"  [{extras}]" if extras else "")
+                + ("  DNP" if line["dnp"] else "")
+            )
+        return 0
     data = board_view(project.model, args.board)
     if args.json:
         print(json.dumps(data, indent=2))
@@ -114,6 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("path", nargs="?", default=".", help="puffin.yaml or its directory")
     show.add_argument("--board", help="limit output to one board")
     show.add_argument("--json", action="store_true", help="machine-readable output")
+    show.add_argument("--bom", action="store_true", help="bill of materials from the graph")
     show.set_defaults(func=cmd_show)
 
     gen.add_parser(commands)
