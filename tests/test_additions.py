@@ -189,3 +189,34 @@ def test_cli_writeback_with_preview(example_path: Path, tmp_path: Path,
     out = capsys.readouterr().out
     assert "verified by kicad-cli" in out and "U1.GPIO20: label USB_DP" in out
     assert preview.read_bytes()[:4] == b"\x89PNG" and preview.with_suffix(".svg").is_file()
+
+
+def test_diode_kinds_choose_their_symbols() -> None:
+    from puffin.library import PartLibrary
+
+    diode = PartLibrary().get("generic/diode")
+    assert diode is not None
+    assert diode.symbol_for({"kind": "zener"}) == "Device:D_Zener"
+    assert diode.symbol_for({"kind": "schottky"}) == "Device:D_Schottky"
+    assert diode.symbol_for({"kind": "signal"}) == "Device:D"
+    assert diode.symbol_for({"kind": "tvs"}) == "Device:D"  # D_TVS is bidirectional in KiCad 9
+
+
+@needs_kicad
+@pytest.mark.parametrize(("kind", "lib_id"), [("zener", "Device:D_Zener"),
+                                              ("schottky", "Device:D_Schottky")])  # fmt: skip
+def test_diode_kinds_are_placed_and_verified(example_path: Path, kind: str, lib_id: str) -> None:
+    project = Project.load(example_path)
+    before = project.model
+    result = project.batch([
+        {"op": "add_component", "ref": "D9", "part": "generic/diode", "board": "main",
+         "value": "X", "params": {"kind": kind}, "footprint": "D_SOD-123"},
+        {"op": "connect", "net": "+3V3", "endpoints": ["D9.K"]},
+        {"op": "connect", "net": "GND", "endpoints": ["D9.A"]},
+    ])  # fmt: skip
+    assert result.ok, result.errors
+    plan = plan_additions(example_path.parent, SCH, before, project.model, project.library,
+                          note=NOTE)  # fmt: skip
+    assert plan.available and plan.verified, plan.reason
+    assert f'(lib_id "{lib_id}")' in plan.modified.decode()
+    assert f'(symbol "{lib_id}"' in plan.modified.decode()  # embedded

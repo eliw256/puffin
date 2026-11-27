@@ -504,9 +504,10 @@ def _write(
     for ref in new_refs:
         component = after.components[ref]
         part = library.get(component.part)
-        if part is None or not part.symbol:
+        lib_id = part.symbol_for(dict(component.params)) if part else None
+        if part is None or not lib_id:
             raise Refusal(f"{ref}: part {component.part} names no KiCad symbol (`symbol:`)")
-        symbol = writer.symbol_for(part.symbol)
+        symbol = writer.symbol_for(lib_id)
         vertical_pair = len(symbol.pins) == 2 and all(p.at[0] == 0 for p in symbol.pins)
         angle = 90 if vertical_pair else 0
         pad_net: dict[str, str | None] = {}
@@ -516,7 +517,7 @@ def _write(
         missing = sorted(set(symbol.pin_numbers) - set(pad_net))
         if missing:
             raise Refusal(
-                f"{ref}: symbol {part.symbol} pins {', '.join(missing)} are not in {part.id}"
+                f"{ref}: symbol {lib_id} pins {', '.join(missing)} are not in {part.id}"
             )
         parts.append(_Part(ref, part, symbol, angle, _placed_pins(symbol, angle), pad_net))
 

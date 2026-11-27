@@ -133,6 +133,13 @@ class PinRating(_PartModel):
         return self
 
 
+class SymbolChoice(_PartModel):
+    """Which symbol to place, chosen by one parameter's value (others use `symbol`)."""
+
+    param: str
+    symbols: dict[str, str]
+
+
 class PartDocs(_PartModel):
     datasheet: str | None = None
     source_url: str | None = None
@@ -163,6 +170,8 @@ class PartDefinition(_PartModel):
     parameters: dict[str, PartParameter] = Field(default_factory=dict)  # generic parts
     prefix: str | None = None  # reference designator prefix for new components: R, C, D, J, U
     symbol: str | None = None  # KiCad lib_id Puffin uses when it places this part
+    # a different symbol for some values of one parameter: {param: kind, symbols: {zener: ...}}
+    symbol_by: SymbolChoice | None = None
     adopt: list[str] = Field(default_factory=list)  # KiCad lib_ids imported as this part
     pin_ratings: dict[str, PinRating] = Field(default_factory=dict)  # protection pins
 
@@ -170,6 +179,8 @@ class PartDefinition(_PartModel):
     def _descriptions_are_cited(self) -> PartDefinition:
         if any(pin.description for pin in self.pins.values()) and not self.pin_description_cite:
             raise ValueError("pin descriptions need pin_description_cite citing the datasheet")
+        if self.symbol_by is not None and self.symbol_by.param not in self.parameters:
+            raise ValueError(f"symbol_by names unknown parameter {self.symbol_by.param}")
         unknown = sorted(set(self.pin_ratings) - set(self.pins))
         if unknown:
             raise ValueError(f"pin_ratings name unknown pins: {', '.join(unknown)}")
@@ -193,6 +204,14 @@ class PartDefinition(_PartModel):
         if definition.description_note:
             location += f", {definition.description_note}"
         return {"document": self.pin_description_cite.document, "location": location}
+
+    def symbol_for(self, params: dict[str, Any]) -> str | None:
+        """The KiCad lib_id to place for a component with these parameters."""
+        if self.symbol_by is not None:
+            chosen = self.symbol_by.symbols.get(str(params.get(self.symbol_by.param)))
+            if chosen is not None:
+                return chosen
+        return self.symbol
 
     def effective_flags(self, pin: str, variant: str | None) -> frozenset[str]:
         """Flags on `pin`. With no variant, assume every variant's restrictions."""

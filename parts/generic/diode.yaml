@@ -4,6 +4,12 @@ id: generic/diode
 kind: diode
 prefix: D
 symbol: "Device:D"
+# Zener and Schottky diodes place their own stock symbols (same pin numbers: 1 K, 2 A, checked
+# against KiCad 9.0.0 Device.kicad_sym). A TVS stays on Device:D: KiCad 9's Device:D_TVS is the
+# bidirectional symbol (pins A1/A2), and there is no generic unidirectional TVS symbol.
+symbol_by:
+  param: kind
+  symbols: {zener: "Device:D_Zener", schottky: "Device:D_Schottky"}
 adopt: ["Device:D", "Device:D_Small", "Device:D_Schottky", "Device:D_Schottky_Small", "Device:D_Zener", "Device:D_Zener_Small"]
 sources:
   - "KiCad 9.0.0 symbol library, Device.kicad_sym: Device:D pin 1 K, pin 2 A (passive)"
