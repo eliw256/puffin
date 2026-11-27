@@ -92,7 +92,9 @@ def test_writer_adds_the_block_verified_by_kicad(example_path: Path) -> None:
     root = example_path.parent
     plan = plan_additions(root, SCH, before, project.model, project.library, note=NOTE)  # type: ignore[arg-type]
     assert plan.available and plan.verified, plan.reason
-    assert plan.erc_new == []
+    # D1 (ESD441) uses Puffin's own symbol library, which the fixture's sym-lib-table doesn't
+    # list: KiCad warns about the library link, nothing else is new
+    assert plan.erc_new == ["warning lib_symbol_issues: Symbol D1 [TVS_Unidirectional_IO_GND]"]
     assert plan.joined_pins == ["U1.GPIO19", "U1.GPIO20"] or plan.joined_pins == [
         "U1.GPIO20",
         "U1.GPIO19",
@@ -264,3 +266,21 @@ def test_placement_follows_signal_flow_and_lints_clean(example_path: Path) -> No
     assert ends["2"][1] > ends["1"][1]
     x0, y0, x1, y1 = plan.area  # type: ignore[misc]
     assert (x1 - x0) / (y1 - y0) < 1.5  # roughly square, not one long row
+
+
+@needs_kicad
+def test_puffin_symbols_link_cleanly_once_the_library_is_listed(example_path: Path) -> None:
+    """The ESD441's symbol comes from parts/symbols/Puffin.kicad_sym; with that file in the
+    project's sym-lib-table as `Puffin`, KiCad's library-link warning goes away."""
+    from puffin.kicad.library import puffin_symbol_library
+
+    root = example_path.parent
+    table = root / "hw" / "robot" / "sym-lib-table"
+    entry = (f'  (lib (name "Puffin")(type "KiCad")(uri "{puffin_symbol_library()}")'
+             '(options "")(descr ""))\n')  # fmt: skip
+    text = table.read_text()
+    table.write_text(text[: text.rstrip().rfind(")")] + entry + ")\n")
+    project, before = placed(example_path)
+    plan = plan_additions(root, SCH, before, project.model, project.library, note=NOTE)  # type: ignore[arg-type]
+    assert plan.available and plan.verified, plan.reason
+    assert plan.erc_new == []

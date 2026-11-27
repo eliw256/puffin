@@ -296,7 +296,10 @@ def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
     assert loaded is not None
     template = loaded.definition
     assert template.status() == ("unverified", "never verified")
-    assert template.pending_citations == []
+    # only the surge option's datasheet is unread; it blocks that option, not the default
+    assert template.pending_citations == ["tvs0500-ds"]
+    assert template.pending_citations_for({"vbus_protection": "esd441"}) == []
+    assert template.pending_citations_for({"vbus_protection": "tvs0500"}) == ["tvs0500-ds"]
 
 
 def test_usb_template_proposes_as_one_unverified_proposal(example_path: Path) -> None:
@@ -321,7 +324,14 @@ def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
                     "R_DM": "R7", "C_DP": "C5", "C_DM": "C6", "C_VBUS": "C7", "D_VBUS": "D1",
                     "R_PU": "R8"}  # fmt: skip
     assert placed.nets["USB_DP"] == ["R6.2", "C5.1", "R8.1", "U1.GPIO20"]
-    assert placed.nets["VBUS"] == ["J1.VBUS", "U4.VBUS", "C7.1", "D1.K"]
+    assert placed.nets["VBUS"] == ["J1.VBUS", "U4.VBUS", "C7.1", "D1.IO"]
+    assert "D1.GND" in placed.nets["GND"]
+    d1 = next(c for c in placed.components if c.ref == "D1")
+    assert (d1.part, d1.value, d1.footprint) == (
+        "ti/esd441-dpy",
+        "ESD441DPYR",
+        "Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm",
+    )
     assert placed.nets["+3V3"] == ["R8.2"]
     assert placed.nets["USB_DP_CONN"] == ["J1.DP", "U4.IO1", "R6.1"]
     j1 = next(c for c in placed.components if c.ref == "J1")
@@ -364,11 +374,35 @@ def test_usb_constraints_are_checked_after_placement(example_path: Path) -> None
     assert [(e.code, e.where) for e in result.errors] == [("template-constraint", "components.R4")]
 
 
-def test_usb_tvs_is_flagged_part_not_chosen(example_path: Path) -> None:
+def test_usb_vbus_esd_is_a_chosen_part_that_meets_vsafe5v(example_path: Path) -> None:
+    """D1 is the ESD441: a real part (nothing flagged as not chosen) whose 5.5 V stand-off meets
+    vSafe5V max (5.5 V) with no rating finding; only U4's VBUS pin keeps its rating-margin."""
     proposal = PuffinService(example_path).propose_template(USB, "main", "USB", USB_BIND)
-    assert proposal["ok"]
-    tvs = next(line for line in proposal["bom"] if "D1" in line["refs"])
-    assert tvs["flags"] == ["part not chosen"]
-    assert ("part-unchosen", "components.D1") in {
-        (w["code"], w["where"]) for w in proposal["warnings"]
-    }
+    assert proposal["ok"], proposal
+    esd = next(line for line in proposal["bom"] if "D1" in line["refs"])
+    assert esd["flags"] == []
+    found = {(w["code"], w["where"]) for w in proposal["warnings"]}
+    assert not any(code.startswith("part-unchosen") for code, _ in found)
+    assert not any(where.startswith("components.D1") for _, where in found)
+    assert ("rating-margin", "components.U4.VBUS") in found
+
+
+def test_usb_vbus_protection_options(example_path: Path) -> None:
+    project = Project.load(example_path)
+    loaded = TemplateLibrary().get(USB)
+    assert loaded is not None
+    kw: dict[str, Any] = {"board": "main", "instance": "USB", "bindings": USB_BIND}
+    with pytest.raises(TemplateError) as caught:  # the TVS0500 datasheet is not read yet
+        instantiate(loaded.definition, project.model, project.library, **kw,
+                    params={"vbus_protection": "tvs0500"})  # fmt: skip
+    assert [i.code for i in caught.value.issues] == ["template-uncited"]
+    assert "tvs0500-ds" in caught.value.issues[0].message
+    surge = instantiate(loaded.definition, project.model, project.library, **kw,
+                        params={"vbus_protection": "tvs0500"}, allow_pending=True)  # fmt: skip
+    d1 = next(c for c in surge.components if c.ref == "D1")
+    assert (d1.local, d1.part) == ("D_VBUS_SURGE", "ti/tvs0500-drv")
+    assert "D1.IN" in surge.nets["VBUS"] and "D1.GND" in surge.nets["GND"]
+    assert "D_VBUS" not in {c.local for c in surge.components}
+    with pytest.raises(TemplateError):
+        instantiate(loaded.definition, project.model, project.library, **kw,
+                    params={"vbus_protection": "smbj5"})  # fmt: skip

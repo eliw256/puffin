@@ -227,6 +227,27 @@ class TemplateDefinition(_TemplateModel):
     def pending_citations(self) -> list[str]:
         return sorted(name for name, cite in self.citations.items() if cite.pending)
 
+    def pending_citations_for(self, params: dict[str, ParamValue]) -> list[str]:
+        """Pending citations that matter for these parameter values: every pending one except
+        those cited only by components left out by `when` or by options not chosen. (Verifying
+        the template still needs none pending at all.)"""
+        used: set[str] = set()
+        inactive: set[str] = set()
+        for name, param in self.parameters.items():
+            used.update(param.cite)
+            for option, cites in param.option_cite.items():
+                chosen = str(params.get(name)) == option
+                (used if chosen else inactive).update(cites)
+        for port in self.ports.values():
+            used.update(port.cite)
+        for comp in self.components.values():
+            comp_cites = set(comp.cite)
+            for constraint in comp.constraints.values():
+                comp_cites.update(constraint.cite)
+            active = comp.when is None or comp.when.holds(params)
+            (used if active else inactive).update(comp_cites)
+        return [c for c in self.pending_citations if c in used or c not in inactive]
+
     def status(self) -> tuple[str, str]:
         """("verified" | "unverified", why). Verified only if the recorded hash and version
         match the current content."""

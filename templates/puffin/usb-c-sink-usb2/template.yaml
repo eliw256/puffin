@@ -1,7 +1,9 @@
 # USB-C sink with USB 2.0 data into an ESP32-S3 (M5 acceptance template).
 #
-# Status: UNVERIFIED. Every citation below has been read from its source (2026-11-26/27); none is
-# TODO(verify). It counts as verified only after Eli reviews it and runs `puffin template verify`.
+# Status: UNVERIFIED. Every citation below has been read from its source (2026-11-26/27) except
+# tvs0500-ds, which is TODO(verify): it belongs only to the non-default surge option
+# (vbus_protection: tvs0500). It counts as verified only after Eli reviews it and runs
+# `puffin template verify`.
 #
 # Sources read so far (2026-11-26):
 #   - Espressif ESP32-S3 Hardware Design Guidelines, Schematic Checklist (USB, Power Supply)
@@ -22,6 +24,10 @@
 #     v1.9), for Fig. 10 and page numbers.
 #   - USB Power Delivery Specification Release 3.3 Version 1.0 (October 16, 2026), from usb.org's
 #     USB_PD_R3.3_V1.0.zip, for the vSafe5V range. Extract in docs/usb-pd.md.
+#   - TI app note SLVAF82B Rev. B "ESD and Surge Protection for USB Interfaces" (January 2024),
+#     supplied by Eli as docs/slvaf82b.pdf (2026-11-27). Extract in docs/ti-usb-esd.md.
+#   - TI ESD441 datasheet SLVSH26C Rev. C (August 2026), supplied by Eli as docs/esd441.pdf
+#     (2026-11-27). Extract in docs/ti-esd441.md.
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -93,6 +99,43 @@ citations:
     location: "Mating pin/signal table; Recommended PCB Layout (as viewed from component side)"
     url: "https://gct.co/files/drawings/usb4105.pdf"
     note: "pin table as in Type-C Table 3-5, SHELL = GND; layout pad order A1/B12, A4/B9, B8, A5, B7, A6, A7, B6, A8, B5, B4/A9, B1/A12 (the outer pairs share pads); 48 V DC, 5 A collectively on VBUS"
+  ti-usb-requirements:
+    document: "TI SLVAF82B Rev. B, ESD and Surge Protection for USB Interfaces (January 2024)"
+    location: "Section 7.2 ESD Protection Requirements (USB Type-C), p. 14"
+    url: "https://www.ti.com/lit/an/slvaf82b/slvaf82b.pdf"
+    note: "VBUS operates at 5 V: an ESD diode with a working voltage of at least 5 V; CC can reach 5 V: VRWM at least 5 V"
+  ti-usb-typec-table:
+    document: "TI SLVAF82B Rev. B, ESD and Surge Protection for USB Interfaces (January 2024)"
+    location: "Table 7-1 USB Type-C Device Recommendations, p. 14"
+    url: "https://www.ti.com/lit/an/slvaf82b/slvaf82b.pdf"
+    note: "ESD441: VRWM 5.5 V, IEC 61000-4-2 30/30 kV, 1 pF, one channel, recommended for CC and VBUS"
+  ti-usb-typec-figure:
+    document: "TI SLVAF82B Rev. B, ESD and Surge Protection for USB Interfaces (January 2024)"
+    location: "Section 7.3 System Level Designs, Figure 7-2, p. 15"
+    url: "https://www.ti.com/lit/an/slvaf82b/slvaf82b.pdf"
+    note: "one diode per line between connector and controller, as close to the connector as design rules allow; ESD441 shown on CC1, CC2 and VBUS"
+  ti-usb-pd-surge:
+    document: "TI SLVAF82B Rev. B, ESD and Surge Protection for USB Interfaces (January 2024)"
+    location: "Section 8.2 VBUS Protection, Table 8-1 USB-PD VBUS Surge Protection Recommendations, p. 16"
+    url: "https://www.ti.com/lit/an/slvaf82b/slvaf82b.pdf"
+    note: "5 V USB-PD level: TVS0500, 9 V surge clamping, DRV 2 x 2 mm. The table sits in the USB-PD surge section (Section 8), not in the Type-C ESD recommendations (Section 7)"
+  esd441-ds:
+    document: "TI ESD441 datasheet SLVSH26C, Rev. C (August 2026)"
+    location: "Table 4-1 Pin Functions, p. 3; Section 5.6 Electrical Characteristics, p. 6"
+    url: "https://www.ti.com/lit/ds/symlink/esd441.pdf"
+    note: "unidirectional, pin 1 IO, pin 2 GND; VRWM 5.5 V; VBR 6 V min; DPY clamping 8.6 V typ at 6 A 8/20 us; the rest in parts/ti/esd441-dpy.yaml"
+  esd441-footprint:
+    document: "KiCad 9.0.0 footprint library, Package_SON.pretty; TI ESD441 datasheet SLVSH26C Rev. C, DPY0002A pp. 17-18"
+    location: "Texas_DPY0002A_0.6x1mm_P0.65mm: pads 1 and 2, 0.3 x 0.5 mm at +/-0.35 mm; TI land pattern 0.3 x 0.5 mm pads, 0.7 mm centres"
+    note: "pad sizes and positions match TI's example board layout; corner radius 0.075 mm in KiCad against 0.05 mm in TI's drawing. Checked by reading the .kicad_mod, 2026-11-27"
+  vbus-choice-2026-11-27:
+    document: "VBUS protection choice by Eli, 2026-11-27"
+    location: "TI ESD441, DPY package (ESD441DPYR); TVS0500 as the surge option"
+    note: "engineering decision, replacing the generic VBUS TVS of review item 4"
+  tvs0500-ds:
+    document: "TI TVS0500 datasheet"
+    location: "TODO(verify): not read; ratings, pinout and land pattern unconfirmed"
+    url: "https://www.ti.com/lit/ds/symlink/tvs0500.pdf"
   receptacle-footprint:
     document: "KiCad 9.0.0 footprint library, Connector_USB.pretty"
     location: "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal: pad names A1, A4-A9, A12, B1, B4-B9, B12, S1 x4"
@@ -124,11 +167,18 @@ parameters:
     allowed: [X5R, X7R]
     cite: [review-2026-11-27]
     option_cite: {X5R: [review-2026-11-27], X7R: [review-2026-11-27]}
-  vbus_tvs_vrwm:
-    type: voltage
-    default: 5.5V
-    cite: [pd-vsafe5v]
-    description: the VBUS TVS's reverse stand-off voltage, at least vSafe5V max (5.5 V)
+  vbus_protection:
+    type: choice
+    default: esd441
+    allowed: [esd441, tvs0500]
+    cite: [vbus-choice-2026-11-27]
+    option_cite:
+      esd441: [vbus-choice-2026-11-27, ti-usb-requirements, ti-usb-typec-table, esd441-ds]
+      tvs0500: [vbus-choice-2026-11-27, ti-usb-pd-surge, tvs0500-ds]
+    description: >-
+      VBUS protection: esd441 is an ESD diode (IEC 61000-4-2, TI Table 7-1); tvs0500 is a
+      flat-clamp surge device, from TI's USB-PD surge table (Table 8-1, Section 8), for boards
+      that need surge protection on VBUS. The tvs0500 option's datasheet is not read yet.
   series_r:
     type: resistance
     default: 22
@@ -220,14 +270,23 @@ components:
       capacitance under DC bias; 22 uF nominal leaves margin for a ceramic's loss at 5 V. The
       package is the engineer's choice, and its DC-bias curve decides the real value.
   D_VBUS:
-    part: generic/diode
-    params: {kind: tvs, vrwm: "{vbus_tvs_vrwm}"}
-    constraints:
-      vrwm: {min: 5.5V, cite: [pd-vsafe5v]}
-    cite: [esp-power, review-2026-11-27, pd-vsafe5v]
+    part: ti/esd441-dpy
+    value: ESD441DPYR
+    footprint: "Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm"
+    when: {param: vbus_protection, in: [esd441]}
+    cite: [esd441-ds, esd441-footprint, ti-usb-requirements, ti-usb-typec-table, ti-usb-typec-figure,
+           esp-power, pd-vsafe5v, review-2026-11-27, vbus-choice-2026-11-27]
     role: >-
-      dedicated VBUS TVS (unidirectional, cathode on VBUS); the part is the engineer's choice,
-      with a stand-off of at least vSafe5V max
+      dedicated VBUS ESD diode, IO on VBUS and GND on ground, close to the receptacle (TI
+      Figure 7-2). Stand-off 5.5 V meets vSafe5V max (5.5 V); breakdown 6 V minimum.
+  D_VBUS_SURGE:
+    part: ti/tvs0500-drv
+    value: TVS0500
+    when: {param: vbus_protection, in: [tvs0500]}
+    cite: [ti-usb-pd-surge, tvs0500-ds, vbus-choice-2026-11-27]
+    role: >-
+      VBUS surge protection (TI Table 8-1, 5 V USB-PD row), IN on VBUS and GND on ground. Ratings
+      and footprint wait for the TVS0500 datasheet.
   R_PU:
     part: generic/resistor
     dnp: true
@@ -238,7 +297,7 @@ components:
 nets:
   # Connections to the USBLC6-2SC6 follow ST's Figure 13 (usblc6-app, Rev 7): I/O1 on D+, I/O2
   # on D-, VBUS on the bus VBUS line, GND on ground.
-  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1, D_VBUS.K]
+  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1, D_VBUS.IO, D_VBUS_SURGE.IN]
   GND:
     - J.GND
     - R_CC1.2
@@ -247,7 +306,8 @@ nets:
     - C_DP.2
     - C_DM.2
     - C_VBUS.2
-    - D_VBUS.A
+    - D_VBUS.GND
+    - D_VBUS_SURGE.GND
     - J.SHIELD  # shell to ground: typec-shield
   CC1: [J.CC1, R_CC1.1]
   CC2: [J.CC2, R_CC2.1]
@@ -270,3 +330,8 @@ notes: >-
   sits on the same nets.
   The USBLC6-2SC6's VBUS pin is specified to VRM = 5.25 V, below vSafe5V max (5.5 V); its
   breakdown is 6 V minimum, so Puffin reports rating-margin rather than an error.
+  CC ESD protection was considered and left out. TI recommends the ESD441 on CC as well
+  (SLVAF82B Section 7.2, Table 7-1 and Figure 7-2), but in this template CC1 and CC2 connect
+  only to the receptacle and the Rd resistors to ground, with no IC on the CC lines to protect.
+  If a CC controller (for example a USB-PD sink controller) is added later, CC protection comes
+  back, per the same app note.

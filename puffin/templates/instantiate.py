@@ -222,14 +222,6 @@ def instantiate(
     if board not in model.boards:
         issues.append(_issue("template-bad-binding", "board", f"board '{board}' is not defined",
                              "use one of: " + ", ".join(model.boards)))  # fmt: skip
-    pending = template.pending_citations
-    if pending and not allow_pending:
-        issues.append(_issue(
-            "template-uncited", template.id,
-            f"{template.id} has {len(pending)} citation(s) still marked TODO(verify): "
-            + ", ".join(pending),
-            "fill in each citation's location from the source document first",
-        ))  # fmt: skip
     for port_name in bindings:
         if port_name not in template.ports:
             issues.append(_issue("template-bad-binding", f"bindings.{port_name}",
@@ -237,6 +229,14 @@ def instantiate(
                                  "ports: " + ", ".join(template.ports)))  # fmt: skip
     resolved, param_issues = resolve_params(template, params or {})
     issues += param_issues
+    pending = template.pending_citations_for(resolved)
+    if pending and not allow_pending:
+        issues.append(_issue(
+            "template-uncited", template.id,
+            f"{template.id} has {len(pending)} citation(s) still marked TODO(verify) for these "
+            "parameters: " + ", ".join(pending),
+            "fill in each citation's location from the source document first",
+        ))  # fmt: skip
     if issues:
         raise TemplateError(issues)
 
