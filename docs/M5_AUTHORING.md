@@ -601,7 +601,7 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   - On the A4 fixture none fits, so the block goes past the page edge with a note. Nothing
     resizes the page. kicad-cli's SVG keeps off-page content, and the preview crops to the
     area.
-- **One change at existing items (decision for Eli):** a template port bound to an existing
+- **One change at existing items (accepted by Eli, 2026-11-27):** a template port bound to an existing
   free pin (U1.GPIO20) needs a stub and label at that pin, and its no-connect marker removed.
   - It's allowed only when the pin end carries nothing else, the rule write-back uses for its
     target pin.
