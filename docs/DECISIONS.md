@@ -38,3 +38,21 @@ nominal voltage for a supply (`"3v3"`, `"1v8"`, `"5v"`). Rails are compared as p
 with no voltage arithmetic. A net holding power pins of two different rails fails validation
 with `supply-conflict`, so `puffin check`, every edit, and every import reject it. Power pins
 without a rail are not checked, which keeps parts without rail data usable.
+
+## Schematic authoring (2026-11-26)
+
+Puffin moves from syncing schematic content to **authoring** it (spec §2.7, §3, §5.3; milestone
+M5; design note `docs/M5_AUTHORING.md`). This supersedes the narrower scope of 11.4.
+
+- Puffin may add components (including passives), nets and labels to the graph and write them
+  into KiCad schematics.
+- Every schematic write is verified by `kicad-cli`: the exported netlist must equal the expected
+  connectivity, or nothing is written. The write-back safety rules apply unchanged: lock file,
+  checkpoint, and confirm by the engineer.
+- Puffin never rearranges existing hand-placed items (symbols, wires, labels, text) unless the
+  engineer asks for that specific change. Automatic and AI layout touches only items Puffin adds.
+- Reviewed subcircuits are **templates** with per-value citations and a review status bound to
+  their content hash. Unverified templates and non-template AI additions are always flagged.
+  Only the engineer marks a template verified.
+- PCB layout stays out of scope.
+- Milestones renumber: M5 is schematic authoring, hardware-in-the-loop becomes M6.
