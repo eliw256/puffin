@@ -33,6 +33,7 @@ packages = ["puffin"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "parts" = "puffin/_bundled_parts"
+"templates" = "puffin/_bundled_templates"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

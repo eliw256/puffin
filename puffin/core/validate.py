@@ -86,6 +86,7 @@ class _Validator:
         self.check_assignments()
         self.check_constraints()
         self.check_flags()
+        self.check_instances()
         self.check_parameters()
         self.check_rails()
         self.check_ratings()
@@ -436,6 +437,17 @@ class _Validator:
                     f"{ref} ({part.id}) has no footprint",
                     "set `footprint`, e.g. Resistor_SMD:R_0402_1005Metric",
                 )
+
+    def check_instances(self) -> None:
+        for name, instance in self.project.instances.items():
+            for local, ref in instance.components.items():
+                if ref not in self.project.components:
+                    self.add(
+                        "unknown-component",
+                        f"instances.{name}.components.{local}",
+                        f"instance {name} places {local} as {ref}, which is not a component",
+                        "restore the component, or remove the instance record",
+                    )
 
     def check_rails(self) -> None:
         for name, rail in self.project.rails.items():

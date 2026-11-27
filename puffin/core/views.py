@@ -36,7 +36,7 @@ def _plain(model: ProjectModel) -> dict[str, Any]:
             item.pop("params", None)
         if not item.get("dnp"):
             item.pop("dnp", None)
-    for key in ("rails",):
+    for key in ("rails", "instances"):
         if not data[key]:
             data.pop(key)
     if data["settings"] == {"adopt_passives": False}:

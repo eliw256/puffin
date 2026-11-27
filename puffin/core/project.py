@@ -322,6 +322,10 @@ def _references(model: ProjectModel, ref: str) -> list[Reference]:
     for name, board in model.boards.items():
         if board.firmware is not None and board.firmware.mcu == ref:
             found.append(Reference("firmware", f"boards.{name}.firmware.mcu", ref))
+    for name, instance in model.instances.items():
+        for local, placed in instance.components.items():
+            if placed == ref:
+                found.append(Reference("instance", f"instances.{name}.components.{local}", ref))
     return found
 
 
@@ -368,6 +372,8 @@ class Op:
             "add_override": "{pin}",
             "remove_override": "{pin}",
             "set_rail": "{name}",
+            "add_instance": "{name}",
+            "remove_instance": "{name}",
             "remove_rail": "{name}",
         }.get(self.op, "")
         try:
@@ -389,6 +395,11 @@ def _inverse_of(model: ProjectModel, op: Op) -> list[dict[str, Any]]:
             return [{"op": "set_component" if op.op == "set_component" else "add_component",
                      "ref": a["ref"], **old.model_dump(exclude_defaults=True),
                      "variant": old.variant}]  # fmt: skip
+        case "add_instance":
+            return [{"op": "remove_instance", "name": a["name"]}]
+        case "remove_instance":
+            old_instance = model.instances[a["name"]]
+            return [{"op": "add_instance", "name": a["name"], **old_instance.model_dump()}]
         case "set_rail" | "remove_rail":
             rail = model.rails.get(a["name"])
             if rail is None:
@@ -520,6 +531,38 @@ def _set_rail(
         rails[name] = entry
     else:
         yamlio.append_item(rails, name, entry)
+
+
+def _add_instance(
+    document: Any,
+    name: str,
+    template: str,
+    version: int,
+    content_sha256: str,
+    review: str = "unverified",
+    params: Mapping[str, Any] | None = None,
+    bindings: Mapping[str, str] | None = None,
+    components: Mapping[str, str] | None = None,
+) -> None:
+    """Record a placed template (its components and nets are added by other ops)."""
+    instances = _section(document, "instances", CommentedMap)
+    if name in instances:
+        raise _Rejected(f"instance '{name}' already exists", "choose another instance name")
+    entry = CommentedMap(template=template, version=version, content_sha256=content_sha256,
+                         review=review)  # fmt: skip
+    for key, value in (("params", params), ("bindings", bindings), ("components", components)):
+        if value:
+            block = CommentedMap(value)
+            block.fa.set_flow_style()
+            entry[key] = block
+    yamlio.append_item(instances, name, entry)
+
+
+def _remove_instance(document: Any, name: str) -> None:
+    instances = document.get("instances") or {}
+    if name not in instances:
+        raise _Rejected(f"instance '{name}' does not exist")
+    yamlio.remove_item(instances, name)
 
 
 def _remove_rail(document: Any, name: str) -> None:
@@ -701,12 +744,14 @@ def _remove_override(document: Any, pin: str, allow: str) -> None:
 
 OPERATIONS: dict[str, Callable[..., None]] = {
     "add_component": _add_component,
+    "add_instance": _add_instance,
     "add_override": _add_override,
     "assign_pin": _assign_pin,
     "connect": _connect,
     "disconnect": _disconnect,
     "move_pin": _move_pin,
     "remove_component": _remove_component,
+    "remove_instance": _remove_instance,
     "remove_net": _remove_net,
     "remove_override": _remove_override,
     "remove_rail": _remove_rail,

@@ -17,9 +17,9 @@ from typing import Any
 
 from puffin.core import EditResult, Issue, Op, Project, ProjectLoadError, Severity, sort_issues
 from puffin.core.fsio import atomic_write
-from puffin.core.models import split_endpoint
+from puffin.core.models import ProjectModel, split_endpoint
 from puffin.core.scope import KICAD_OVERWRITE, schematics
-from puffin.core.views import board_view
+from puffin.core.views import board_view, bom
 from puffin.generators import check_generation, generate
 from puffin.generators.writer import apply_writes, plan_writes
 from puffin.kicad import NetlistError, checkpoint, read_netlist
@@ -36,6 +36,10 @@ from puffin.mcp.blocks import block_view
 from puffin.mcp.docs import DocIndex, PathEscape, inside
 from puffin.mcp.symbols import generated_symbol
 from puffin.mcp.targets import issue_target
+from puffin.templates.checks import template_checker
+from puffin.templates.instantiate import TemplateError, instantiate
+from puffin.templates.loader import LoadedTemplate, TemplateLibrary, TemplateLoadError
+from puffin.templates.models import TemplateDefinition
 
 PUFFIN_API = 1
 HISTORY_PATH = Path(".puffin") / "history.jsonl"
@@ -43,6 +47,7 @@ MAX_PROPOSALS = 64
 
 MCP_CODES: dict[str, Severity] = {
     "internal-error": Severity.ERROR,
+    "invalid-template": Severity.ERROR,
     "kicad-cli-failed": Severity.ERROR,
     "not-found": Severity.ERROR,
     "output-blocked": Severity.ERROR,
@@ -103,6 +108,31 @@ class ToolError(Exception):
         self.issue = Issue(MCP_CODES[code], code, where, message, hint)
 
 
+def _template_summary(template: TemplateDefinition) -> dict[str, Any]:
+    status, why = template.status()
+    return {
+        "id": template.id,
+        "version": template.version,
+        "title": template.title,
+        "summary": template.summary,
+        "status": status,
+        "status_reason": why,
+        "pending_citations": template.pending_citations,
+        "ports": {
+            name: port.model_dump(exclude_none=True) for name, port in template.ports.items()
+        },
+        "parameters": {
+            name: param.model_dump(exclude_none=True) for name, param in template.parameters.items()
+        },
+    }
+
+
+def _after_model(project: Project, ops: list[dict[str, Any]]) -> ProjectModel:
+    clone = Project(project.path, project.dumps(), project.library)
+    clone.batch(ops)
+    return clone.model
+
+
 def issues_json(issues: list[Issue]) -> list[dict[str, str]]:
     return [issue.to_dict() for issue in issues]
 
@@ -147,7 +177,7 @@ class PuffinService:
         digest = sha256(source)
         if self._project is None or digest != self._loaded_sha:
             try:
-                self._project = Project(self.path, source, checkers=[check_generation])
+                self._project = Project(self.path, source, checkers=self._checkers())
             except ProjectLoadError as exc:
                 raise ToolError(
                     "project-unreadable", self.path.name, str(exc), "fix puffin.yaml"
@@ -571,6 +601,79 @@ class PuffinService:
                     f"{schematic}, then run `puffin import kicad`")  # fmt: skip
         return Issue(warning.severity, warning.code, warning.where, warning.message, hint)
 
+    def _checkers(self) -> list[Any]:
+        return [check_generation, template_checker(self.root)]
+
+    # --- templates ------------------------------------------------------------------------
+
+    def _templates(self) -> TemplateLibrary:
+        return TemplateLibrary.for_project(self.root)
+
+    def _template(self, template_id: str) -> LoadedTemplate:
+        try:
+            loaded = self._templates().get(template_id)
+        except TemplateLoadError as exc:
+            raise ToolError("invalid-template", template_id, str(exc),
+                            "fix the template file") from exc  # fmt: skip
+        if loaded is None:
+            raise ToolError("not-found", template_id, f"no template '{template_id}'",
+                            "call list_templates for the available ids")  # fmt: skip
+        return loaded
+
+    def list_templates(self) -> dict[str, Any]:
+        entries = []
+        for template_id in self._templates().ids():
+            try:
+                loaded = self._templates().get(template_id)
+            except TemplateLoadError as exc:
+                entries.append({"id": template_id, "error": str(exc)})
+                continue
+            assert loaded is not None
+            entries.append(_template_summary(loaded.definition))
+        return {"ok": True, "templates": entries}
+
+    def get_template(self, template_id: str) -> dict[str, Any]:
+        template = self._template(template_id).definition
+        return {
+            "ok": True,
+            **_template_summary(template),
+            "definition": template.model_dump(mode="json", by_alias=True, exclude_none=True),
+        }
+
+    def propose_template(
+        self,
+        template: str,
+        board: str,
+        instance: str,
+        bindings: dict[str, str],
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Instantiate a template as one proposal (no schematic writing yet: M5 step 4)."""
+        project = self.project()
+        loaded = self._template(template)
+        refs: set[str] = set()
+        schematic = project.model.boards.get(board)
+        if schematic is not None and schematic.kicad_schematic:
+            path = self.root / schematic.kicad_schematic
+            try:
+                refs = set(read_schematic(path.read_text(encoding="utf-8")).instances)
+            except (OSError, SchematicError):
+                refs = set()
+        try:
+            placed = instantiate(loaded.definition, project.model, project.library, board=board,
+                                 instance=instance, bindings=bindings, params=params,
+                                 schematic_refs=refs)  # fmt: skip
+        except TemplateError as exc:
+            return {"ok": False, "proposal_id": None, "errors": issues_json(exc.issues),
+                    "warnings": []}  # fmt: skip
+        response = self.propose_edit(placed.ops)
+        response["template"] = placed.to_dict()
+        response["bom"] = [
+            line for line in bom(_after_model(project, placed.ops))
+            if any(ref in line["refs"] for ref in (c.ref for c in placed.components))
+        ]  # fmt: skip
+        return response
+
     def propose_import_kicad(self, adopt: bool | None = None) -> dict[str, Any]:
         """Propose the KiCad import. `adopt` (default: settings.adopt_passives) adopts
         unmanaged passives; their symbols get a hidden Puffin_Part field, written with the
@@ -727,7 +830,7 @@ class PuffinService:
                     (self.root / rel).unlink(missing_ok=True)
                 else:
                     atomic_write(self.root / rel, data)
-            self._project = Project(self.path, source_before, checkers=[check_generation])
+            self._project = Project(self.path, source_before, checkers=self._checkers())
             checkpoint.discard_if_unused(self.root)
             raise
         return result

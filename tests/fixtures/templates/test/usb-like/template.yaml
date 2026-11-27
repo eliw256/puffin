@@ -1,0 +1,41 @@
+# Test template: exercises every template feature. The documents are fictional test sources.
+id: test/usb-like
+version: 1
+title: USB-like test block
+summary: A four-pin connector with a pull-down, an optional reserved capacitor and a shield option.
+review:
+  status: unverified
+citations:
+  doc-a: {document: "Test Spec A rev 1", location: "Table 1"}
+  doc-b: {document: "Test Guide B", location: "Section 2.3"}
+  shield-gnd: {document: "Test Guide B", location: "Section 4.1"}
+  shield-open: {document: "Test Guide B", location: "Section 4.2"}
+parameters:
+  r: {type: resistance, default: 5.1k, allowed: [5.1k, 10k], cite: [doc-a]}
+  reserve: {type: bool, default: true, cite: [doc-b]}
+  shield:
+    type: choice
+    default: gnd
+    allowed: [gnd, open]
+    cite: [doc-b]
+    option_cite: {gnd: [shield-gnd], open: [shield-open]}
+ports:
+  VBUS: {kind: power, direction: out, rail: vbus, nominal_v: 5.0, max_v: 5.5, cite: [doc-a]}
+  GND: {kind: ground}
+  DP: {kind: signal, requires_function: usb_serial_jtag.dp, must_bind: pin}
+  DM: {kind: signal, requires_function: usb_serial_jtag.dm, must_bind: pin}
+components:
+  J: {part: generic/connector-1x04, value: TEST-CONN, footprint: Conn_1x04, cite: [doc-a], role: connector}
+  R_PD: {part: generic/resistor, value: "{r}", params: {tolerance: 1%}, footprint: R_0402, cite: [doc-a], role: pull-down}
+  C_RES: {part: generic/capacitor, value: 10p, params: {voltage: 16V}, footprint: C_0402, dnp: "{reserve}", cite: [doc-b], role: reserved filter}
+nets:
+  VBUS: [J.1]
+  GND: [R_PD.2, C_RES.2, {pin: J.4, when: {param: shield, in: [gnd]}}]
+  DP: [J.2, C_RES.1]
+  DM: [J.3]
+  SENSE: [R_PD.1]
+assignments:
+  usb_serial_jtag: {dp: DP, dm: DM}
+rules:
+  - same_component: [DP, DM]
+    description: D+ and D- go to the same MCU

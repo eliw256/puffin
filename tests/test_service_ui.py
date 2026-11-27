@@ -139,6 +139,12 @@ ROUND_TRIPS: dict[str, list[dict[str, Any]]] = {
     "remove_rail": [{"op": "set_rail", "name": "5v", "nominal_v": 5.0, "max_v": 5.5,
                      "nets": ["+3V3"]},
                     {"op": "remove_rail", "name": "5v"}],
+    "add_instance": [{"op": "add_instance", "name": "USB", "template": "t/x", "version": 1,
+                      "content_sha256": "0" * 64, "components": {"U": "U3"}}],
+    "remove_instance": [{"op": "add_instance", "name": "USB", "template": "t/x", "version": 1,
+                         "content_sha256": "0" * 64, "params": {"r": "1k"},
+                         "bindings": {"A": "GND"}, "components": {"U": "U3"}},
+                        {"op": "remove_instance", "name": "USB"}],
 }  # fmt: skip
 
 

@@ -166,6 +166,28 @@ class RemoveRail(_Op):
     name: str
 
 
+class AddInstance(_Op):
+    """Record a placed template. Normally produced by propose_template, together with the
+    components, nets and assignments it places; not something to write by hand."""
+
+    op: Literal["add_instance"]
+    name: str
+    template: str
+    version: int
+    content_sha256: str
+    review: str = "unverified"
+    params: dict[str, str | float | bool] | None = None
+    bindings: dict[str, str] | None = None
+    components: dict[str, str] | None = None
+
+
+class RemoveInstance(_Op):
+    """Remove a template instance record (its components stay until removed)."""
+
+    op: Literal["remove_instance"]
+    name: str
+
+
 EditOp = Annotated[
     AddComponent
     | SetComponent
@@ -182,12 +204,14 @@ EditOp = Annotated[
     | AddOverride
     | RemoveOverride
     | SetRail
-    | RemoveRail,
+    | RemoveRail
+    | AddInstance
+    | RemoveInstance,
     Field(discriminator="op"),
 ]
 
 MODELS: tuple[type[_Op], ...] = (
     AddComponent, SetComponent, RemoveComponent, Connect, Disconnect, SetNet, RenameNet,
     RemoveNet, AssignPin, UnassignPin, SetAssignmentPin, MovePin, AddOverride, RemoveOverride,
-    SetRail, RemoveRail,
+    SetRail, RemoveRail, AddInstance, RemoveInstance,
 )  # fmt: skip

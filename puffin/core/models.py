@@ -51,7 +51,7 @@ class Board(_GraphModel):
     firmware: Firmware | None = None
 
 
-ParamValue = str | int | float
+ParamValue = str | int | float | bool
 
 
 class Component(_GraphModel):
@@ -74,6 +74,20 @@ class Rail(_GraphModel):
     nominal_v: float
     max_v: float
     nets: list[str] = Field(default_factory=list)
+
+
+class Instance(_GraphModel):
+    """A template placed in the design: where each local part went and how ports bound.
+    `review` is the template's status when it was instantiated (the live status is checked
+    against the template file)."""
+
+    template: str
+    version: int
+    content_sha256: str
+    review: str = "unverified"
+    params: dict[str, ParamValue] = Field(default_factory=dict)
+    bindings: dict[str, str] = Field(default_factory=dict)  # port -> net or COMPONENT.PIN
+    components: dict[str, str] = Field(default_factory=dict)  # local name -> refdes
 
 
 class Settings(_GraphModel):
@@ -102,6 +116,7 @@ class ProjectModel(_GraphModel):
     overrides: list[Override] = Field(default_factory=list)
     intent: dict[str, str] = Field(default_factory=dict)
     rails: dict[str, Rail] = Field(default_factory=dict)
+    instances: dict[str, Instance] = Field(default_factory=dict)
     settings: Settings = Field(default_factory=Settings)
 
     @field_validator("puffin", mode="before")
