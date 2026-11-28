@@ -287,3 +287,148 @@ Added to the template's notes, citing SLVAF82B §7.2, Table 7-1 and Figure 7-2:
 - **Still open from run 1:** Q2 (DNP and `part-unchosen`), Q4 (lint thresholds), Q5
   (placement), Q6 (U4's labels) and Q7 (the stray `usb-preview.*` files). Q1 is settled by the
   ESD441 and its symbol; Q3 by `off-grid` becoming an error.
+
+---
+
+# Run 3 report, 2026-11-28: review of run 2 (docs/REVIEW.md)
+
+Scope: items 1-7 of docs/REVIEW.md, which the reviewer recorded as approved by Eli. The file
+lists no "Decisions for Eli", so nothing was skipped as unanswered. Commits are on local branch
+`m5-authoring`; nothing is pushed or merged. DECISIONS.md is untouched. docs/REVIEW.md is left
+untracked, as I found it.
+
+## Commits
+
+| Item | Commit | Summary |
+|---|---|---|
+| 2 | `5450136` | TVS0500 datasheet read; part ratings cited; `tvs0500-ds` filled. |
+| 1, 4, 5, 6 | `30e842e` | Layout hashed and checked on load; USB-C layout seeded; Puffin symbols copied into KiCad projects. |
+| - | `d1ef3ff` | A mypy fix in the service (a shadowed variable). |
+| 3 | (no commit) | `m4-ui` reset to `origin/m4-ui`. |
+
+The report is in the commit after `d1ef3ff`.
+
+## Test results
+
+- **Full suite:** 615 passed, 2 skipped. The two skips are the same pre-existing zoom-tooltip
+  checks. All kicad-cli tests ran.
+- **Checks:** ruff check, ruff format and mypy are clean. No frontend file changed.
+- **New or changed tests:**
+  - the layout must match the template to load (a misnamed label, a cut wire, a renamed
+    symbol);
+  - the layout counts toward the hash, and docs/ doesn't;
+  - pending citations are scoped to options (moved onto the test template);
+  - the tvs0500 option instantiates and reports `rating-margin`;
+  - the writer plans `Puffin.kicad_sym` and the sym-lib-table entry, with no ERC warning left;
+  - the Puffin library already present is reused;
+  - end to end, apply writes both files and restore undoes both.
+
+## Item by item
+
+1. **Puffin symbol library (Q-A). Done.** When an edit places a `Puffin:` symbol, the writer
+   also plans two changes in the KiCad project folder (`hw/robot/` in the fixture):
+   - `Puffin.kicad_sym`, holding only the symbols used: created if absent, with missing symbols
+     added and existing ones kept;
+   - a `Puffin` entry, `${KIPRJMOD}/Puffin.kicad_sym`, added to `sym-lib-table`. The table is
+     created if absent, and other entries are kept.
+
+   How the two files are handled:
+   - Both appear in the proposal's edits, in its `extra_files`, and in the "applying also
+     writes …" warning.
+   - Apply refuses if either changed since the proposal. Both are written in the write-back
+     transaction and saved in the checkpoint; restore puts back the table and deletes the
+     created library.
+   - A test checks that nothing points into `parts/symbols/`.
+   - ERC runs with both files in place, and D1's `lib_symbol_issues` warning is gone.
+   - If a project already lists a `Puffin` library at another path, the writer leaves it alone
+     and says so.
+   - Side change: symbol lookup now ignores sym-lib-table entries whose file doesn't exist.
+2. **TVS0500 (Q-B). Done.** You approved the download in chat (tvs0500.pdf, ti.com,
+   1,352,964 bytes); it is gitignored. The extract is in `docs/ti-tvs0500.md`, and the part file
+   and the `tvs0500-ds` citation are filled from it:
+
+   | Rating | Value | Where in the datasheet |
+   |---|---|---|
+   | Pins | IN on 4, 5, 6; GND on 1, 2, 3 and the pad | §6, p. 4 |
+   | Stand-off | 5 V | §7.4, p. 5 |
+   | Breakdown | 7.5 V min | §7.6, p. 6 |
+   | Clamping | 9.2 V typ (9.5 V max) at 43 A, 8/20 µs | §7.6, p. 6 |
+   | IPP, PPP | 43 A, 400 W | §7.1, p. 5 |
+   | IEC 61000-4-2 | ±24 kV contact, ±30 kV air | §7.3, p. 5 |
+   | Capacitance | 155 pF | §7.6, p. 6 |
+   | Leakage | 5.5 nA max at 5 V | §7.6, p. 6 |
+
+   The template now has no pending citation, and the tvs0500 option instantiates.
+   - **Finding, voltage:** the stand-off is 5 V, below vSafe5V max (5.5 V). Because breakdown is
+     7.5 V minimum, Puffin reports `rating-margin`, not an error. The datasheet is stricter than
+     that margin, though: §10 says to keep the input within 0 to 5 V.
+   - **Finding, slew rate:** §8.5.3 recommends input slew below 2.5 V/µs (0.7 V/µs at 125 °C).
+     Faster edges make it clamp for a few µs, which is harmless, but frequent fast edges can
+     overheat it. A hot-plugged VBUS can rise faster than that.
+   - Both findings are in the template's citation note, the option text and D_VBUS_SURGE's role.
+   - **No footprint, deliberately.** KiCad 9 has no `Texas_DRV0006A`. The nearest,
+     `WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm`, has the same 1.0 × 1.6 mm pad and 0.65 mm pitch, but
+     different signal pads: 0.375 × 0.4 mm at ±0.8875 mm, against TI's 0.45 × 0.3 mm at
+     ±0.975 mm (p. 20). The `footprint-missing` rule only covers generic parts, so nothing
+     flags this automatically.
+3. **Branch reset (Q-C). Done.** Before resetting, I confirmed that `origin/m4-ui..m4-ui` was 24
+   commits, `m5-authoring..m4-ui` was 0, and `m4-ui` (`890a66d`) was an ancestor of
+   `m5-authoring`. So every commit on `m4-ui` beyond `origin/m4-ui` was on `m5-authoring`. Then
+   `git branch -f m4-ui origin/m4-ui`; `m4-ui` is now at `0f6f8bc`, level with origin.
+4. **Layout in the hash (Q-D). Done.** `content_sha256` includes the layout file's bytes, and
+   `docs/` stays out. Adding the layout to the USB-C template changed its hash; it was
+   unverified anyway.
+5. **DPY corner radius (Q-E). Recorded** as accepted in the part file, the template citation
+   and the extract.
+6. **Stored layouts.**
+   - **a. Check on load. Done.** The loader exports the layout's netlist with kicad-cli. The
+     load fails, naming each difference, unless:
+     - the components are exactly the template's local names;
+     - every net is a template net or port with the same name and pads;
+     - every pin that should be free is unconnected.
+
+     All option alternatives must be drawn, so one drawing covers every option. When placing,
+     the writer skips an unchosen alternative's symbol together with the wiring only it uses.
+
+     Without kicad-cli the template still loads, but the writer refuses an unchecked layout.
+     Results are cached, so the check doesn't rerun on every load.
+   - **b. Seeded. Done.** `templates/puffin/usb-c-sink-usb2/layout.kicad_sch` comes from the
+     current signal-flow placement, plus D_VBUS_SURGE (TVS0500) beside D_VBUS.
+     - It follows the conventions: references are local names (J, R_CC1, U_ESD …), labels are
+       template nets (CC1, DP_CONN, DP …), and port power symbols are GND and VDD.
+     - It passes 6a. The template now names it, and the service places the USB-C block from it.
+     - Small related change: a layout power symbol whose bound net has no power symbol in the
+       target schematic is drawn as a label.
+   - **c. How to open and edit it in KiCad, standalone:**
+     1. In KiCad 9, choose File → Open Project and open
+        `templates/puffin/usb-c-sink-usb2/layout.kicad_pro` (full path:
+        `/Users/blu/Documents/claude_experiments/puffin/puffin/templates/puffin/usb-c-sink-usb2/layout.kicad_pro`).
+        The `sym-lib-table` beside it lists the `Puffin` library by a path inside this
+        repository, `${KIPRJMOD}/../../../parts/symbols/Puffin.kicad_sym`. The stock libraries
+        come from your global table.
+     2. Open `layout.kicad_sch` from the project window.
+     3. Tidy freely: move symbols and fields, and draw wires instead of label pairs where you
+        like. Keep every reference as the template's local name, and don't annotate (KiCad's
+        annotation would rename them). Keep a label or power symbol on every net, named after
+        the template net or port. Draw both D_VBUS and D_VBUS_SURGE.
+     4. Keep items on the 1.27 mm grid, keep every symbol at unit 1, and use local labels only.
+     5. Save, then run
+        `uv run puffin template show puffin/usb-c-sink-usb2 --path examples/dual-esp32s3-robot`
+        from the repository root (any project works; `--path` is required). Loading the
+        template runs check 6a and names any difference; on a mismatch the command fails.
+     6. Saving changes the template's hash. After review, run `puffin template verify` as usual.
+
+     An ERC run on the layout by itself shows only "power pin not driven", normal for a
+     fragment: no library-link issues.
+7. **Run-1 questions.** Nothing needed changing.
+   - Q2: DNP parts already weren't flagged by `part-unchosen`, and a test covers it.
+   - Q4, Q5, Q6: unchanged, as accepted.
+   - Q7: `usb-preview.*` left alone.
+
+## Open questions for Eli
+
+- **TVS0500 on VBUS.** Its 5 V input limit (§10) and 2.5 V/µs slew recommendation (§8.5.3) both
+  sit awkwardly with VBUS: vSafe5V reaches 5.5 V, and hot-plug edges can be fast. Keep it as the
+  surge option, change it, or drop it?
+- **TVS0500 footprint.** Should I make a project-local footprint from TI's DRV0006A land
+  pattern, or will you pick one?
