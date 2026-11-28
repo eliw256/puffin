@@ -845,8 +845,8 @@ class PuffinService:
         try:
             for plan in proposal.writeback:
                 atomic_write(self.root / plan.schematic, plan.modified)
-                for rel, (_, data) in plan.extra_files.items():
-                    atomic_write(self.root / rel, data)
+                for rel, (_, content) in plan.extra_files.items():
+                    atomic_write(self.root / rel, content)
             result = project.batch(proposal.ops, from_kicad=proposal.kind.startswith("import"))
             if not result.ok:
                 raise RuntimeError("the edit no longer validates")
