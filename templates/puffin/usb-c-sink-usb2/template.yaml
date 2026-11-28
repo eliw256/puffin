@@ -1,9 +1,7 @@
 # USB-C sink with USB 2.0 data into an ESP32-S3 (M5 acceptance template).
 #
-# Status: UNVERIFIED. Every citation below has been read from its source (2026-11-26/27) except
-# tvs0500-ds, which is TODO(verify): it belongs only to the non-default surge option
-# (vbus_protection: tvs0500). It counts as verified only after Eli reviews it and runs
-# `puffin template verify`.
+# Status: UNVERIFIED. Every citation below has been read from its source (2026-11-26/27); none is
+# TODO(verify). It counts as verified only after Eli reviews it and runs `puffin template verify`.
 #
 # Sources read so far (2026-11-26):
 #   - Espressif ESP32-S3 Hardware Design Guidelines, Schematic Checklist (USB, Power Supply)
@@ -28,6 +26,8 @@
 #     supplied by Eli as docs/slvaf82b.pdf (2026-11-27). Extract in docs/ti-usb-esd.md.
 #   - TI ESD441 datasheet SLVSH26C Rev. C (August 2026), supplied by Eli as docs/esd441.pdf
 #     (2026-11-27). Extract in docs/ti-esd441.md.
+#   - TI TVS0500 datasheet SLVSED2C Rev. C (November 2019), downloaded from ti.com with Eli's
+#     approval as docs/tvs0500.pdf (2026-11-27). Extract in docs/ti-tvs0500.md.
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -133,9 +133,10 @@ citations:
     location: "TI ESD441, DPY package (ESD441DPYR); TVS0500 as the surge option"
     note: "engineering decision, replacing the generic VBUS TVS of review item 4"
   tvs0500-ds:
-    document: "TI TVS0500 datasheet"
-    location: "TODO(verify): not read; ratings, pinout and land pattern unconfirmed"
+    document: "TI TVS0500 datasheet SLVSED2C, Rev. C (November 2019)"
+    location: "Section 6 Pin Functions, p. 4; Sections 7.1 and 7.4, p. 5; Section 7.6, p. 6; Section 8.5.3, p. 10; Section 10, p. 12"
     url: "https://www.ti.com/lit/ds/symlink/tvs0500.pdf"
+    note: "IN on 4-6, GND on 1-3 and the pad; VRWM 5 V and input range 0-5 V (below vSafe5V max 5.5 V); VBR 7.5 V min; 9.2 V typ at 43 A 8/20 us; slew rate below 2.5 V/us recommended; no matching stock KiCad footprint"
   receptacle-footprint:
     document: "KiCad 9.0.0 footprint library, Connector_USB.pretty"
     location: "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal: pad names A1, A4-A9, A12, B1, B4-B9, B12, S1 x4"
@@ -178,7 +179,8 @@ parameters:
     description: >-
       VBUS protection: esd441 is an ESD diode (IEC 61000-4-2, TI Table 7-1); tvs0500 is a
       flat-clamp surge device, from TI's USB-PD surge table (Table 8-1, Section 8), for boards
-      that need surge protection on VBUS. The tvs0500 option's datasheet is not read yet.
+      that need surge protection on VBUS. Its stand-off (5 V) is below vSafe5V max (5.5 V), so it
+      reports rating-margin, and it has no stock footprint.
   series_r:
     type: resistance
     default: 22
@@ -285,8 +287,10 @@ components:
     when: {param: vbus_protection, in: [tvs0500]}
     cite: [ti-usb-pd-surge, tvs0500-ds, vbus-choice-2026-11-27]
     role: >-
-      VBUS surge protection (TI Table 8-1, 5 V USB-PD row), IN on VBUS and GND on ground. Ratings
-      and footprint wait for the TVS0500 datasheet.
+      VBUS surge protection (TI Table 8-1, 5 V USB-PD row), IN on VBUS and GND on ground, close to
+      the receptacle (datasheet Section 11.1). Stand-off 5 V, below vSafe5V max; TI recommends an
+      input within 0 to 5 V and a slew rate below 2.5 V/us. No stock KiCad footprint matches the
+      DRV0006A land pattern.
   R_PU:
     part: generic/resistor
     dnp: true

@@ -1,17 +1,58 @@
-# TI TVS0500, flat-clamp surge protection, DRV package (2 x 2 mm): the surge option for VBUS in
-# templates/puffin/usb-c-sink-usb2 (parameter vbus_protection: tvs0500), as listed for 5 V USB-PD
-# in TI app note SLVAF82B Rev. B, Table 8-1, p. 16.
-#
-# TODO(verify): the TVS0500 datasheet has not been read. The pins below come only from KiCad 9.0.0's
-# stock symbol Power_Protection:TVS0500DRV (IN on 4, 5, 6; GND on 1, 2, 3 and the exposed pad 7),
-# so this part carries no ratings and no footprint until the datasheet is read and cited.
+# TI TVS0500, flat-clamp surge protection, DRV package (6-pin SON, 2 x 2 mm): the surge option for
+# VBUS in templates/puffin/usb-c-sink-usb2 (parameter vbus_protection: tvs0500), as listed for
+# 5 V USB-PD in TI app note SLVAF82B Rev. B, Table 8-1, p. 16.
+# Source: TI datasheet SLVSED2C (Rev. C, November 2019), downloaded with Eli's approval on
+# 2026-11-27 to templates/puffin/usb-c-sink-usb2/docs/tvs0500.pdf; extract in
+# docs/ti-tvs0500.md there.
+#   - Pins: Section 6 Pin Configuration and Functions, p. 4: IN on 4, 5, 6; GND on 1, 2, 3 and the
+#     exposed thermal pad (7 in KiCad's symbol and footprints). KiCad 9.0.0's stock symbol
+#     Power_Protection:TVS0500DRV uses the same numbers.
+#   - Footprint: none. KiCad 9.0.0 has no Texas_DRV0006A, and WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm
+#     has different signal pads (0.375 x 0.4 mm at +/-0.8875 mm against TI's 0.45 x 0.3 mm at
+#     +/-0.975 mm, p. 20).
+#   - Stand-off 5 V is below vSafe5V max (5.5 V): rule `rating` reports rating-margin; Section 10
+#     asks to keep the input within 0 to 5 V.
 id: ti/tvs0500-drv
 kind: protection
 prefix: D
 symbol: "Power_Protection:TVS0500DRV"
+docs:
+  datasheet: "TI TVS0500 datasheet SLVSED2C, Rev. C (November 2019)"
+  source_url: "https://www.ti.com/lit/ds/symlink/tvs0500.pdf"
 sources:
-  - "KiCad 9.0.0 symbol library, Power_Protection.kicad_sym: TVS0500DRV pins (datasheet not read)"
-  - "TI SLVAF82B Rev. B, Table 8-1, p. 16: TVS0500 for 5 V USB-PD VBUS, 9 V surge clamping, DRV 2 x 2 mm"
+  - "TI TVS0500 datasheet SLVSED2C Rev. C: Section 6 p. 4; Sections 7.1, 7.3, 7.4 p. 5; Section 7.6 p. 6; Sections 8.5.3 p. 10, 10 p. 12; DRV0006A p. 20"
+  - "KiCad 9.0.0 symbol library, Power_Protection.kicad_sym: TVS0500DRV pins"
+pin_description_cite:
+  document: "TI TVS0500 datasheet SLVSED2C, Rev. C (November 2019)"
+  table: "Section 6 Pin Functions, p. 4"
 pins:
-  IN: {numbers: [4, 5, 6], type: passive}
-  GND: {numbers: [1, 2, 3, 7], type: P, rail: gnd}
+  IN: {numbers: [4, 5, 6], type: passive, description: "ESD and surge protected channel"}
+  GND: {numbers: [1, 2, 3, 7], type: P, rail: gnd, description: "Ground"}
+pin_ratings:
+  IN:
+    standoff_v: 5.0
+    breakdown_min_v: 7.5
+    clamp_v: 9.2
+    clamp_ipp_a: 43.0
+    clamp_waveform: "8/20 us"
+    ipp_a: 43.0
+    ppp_w: 400.0
+    iec_contact_kv: 24.0
+    iec_air_kv: 30.0
+    capacitance_pf: 155.0
+    leakage_max_na: 5.5
+    leakage_at_v: 5.0
+    cite: "SLVSED2C Rev. C, Section 7.4 p. 5: VRWM 5 V; Section 7.6 p. 6: VBR 7.5 V min at 1 mA"
+    cites:
+      standoff_v: "Section 7.4 Recommended Operating Conditions, p. 5: VRWM 5 V (NOM column); Section 10, p. 12: input range 0 V to 5 V"
+      breakdown_min_v: "Section 7.6 Electrical Characteristics, p. 6: VBR 7.5 V min, 7.9 V typ, 8.4 V max at 1 mA, IO to GND"
+      clamp_v: "Section 7.6 Electrical Characteristics, p. 6: VCLAMP 9.2 V typ, 9.5 V max at 43 A 8/20 us, VIN = 0 V before surge, 27 C"
+      clamp_ipp_a: "Section 7.6 Electrical Characteristics, p. 6: the VCLAMP test condition, 43 A"
+      clamp_waveform: "Section 7.6 Electrical Characteristics, p. 6: IEC 61000-4-5 8/20 us surge"
+      ipp_a: "Section 7.1 Absolute Maximum Ratings, p. 5: IEC 61000-4-5 current (8/20 us) 43 A"
+      ppp_w: "Section 7.1 Absolute Maximum Ratings, p. 5: IEC 61000-4-5 power (8/20 us) 400 W"
+      iec_contact_kv: "Section 7.3 ESD Ratings - IEC, p. 5: contact discharge +/-24 kV"
+      iec_air_kv: "Section 7.3 ESD Ratings - IEC, p. 5: air-gap discharge +/-30 kV"
+      capacitance_pf: "Section 7.6 Electrical Characteristics, p. 6: CIN 155 pF typ at VIN = 5 V, 1 MHz"
+      leakage_max_na: "Section 7.6 Electrical Characteristics, p. 6: ILEAK 0.07 nA typ, 5.5 nA max at VIN = VRWM, 27 C"
+      leakage_at_v: "Section 7.6 Electrical Characteristics, p. 6: ILEAK measured at VIN = VRWM (5 V)"

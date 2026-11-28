@@ -296,10 +296,25 @@ def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
     assert loaded is not None
     template = loaded.definition
     assert template.status() == ("unverified", "never verified")
-    # only the surge option's datasheet is unread; it blocks that option, not the default
-    assert template.pending_citations == ["tvs0500-ds"]
-    assert template.pending_citations_for({"vbus_protection": "esd441"}) == []
-    assert template.pending_citations_for({"vbus_protection": "tvs0500"}) == ["tvs0500-ds"]
+    assert template.pending_citations == []
+
+
+def test_pending_citations_block_only_the_options_that_use_them(root: Path) -> None:
+    """A pending citation used only by an option not chosen doesn't block instantiation."""
+    path = root / "templates" / TID / "template.yaml"
+    text = path.read_text()
+    old = 'shield-open: {document: "Test Guide B", location: "Section 4.2"}'
+    assert old in text
+    path.write_text(text.replace(old, old.replace("Section 4.2", "TODO(verify)")))
+    template = load(root)
+    assert template.pending_citations == ["shield-open"]
+    assert template.pending_citations_for({"shield": "gnd"}) == []
+    assert template.pending_citations_for({"shield": "open"}) == ["shield-open"]
+    project = Project.load(root / "puffin.yaml")
+    place(project, root)  # default shield: gnd
+    with pytest.raises(TemplateError) as caught:
+        place(project, root, params={"shield": "open"})
+    assert [i.code for i in caught.value.issues] == ["template-uncited"]
 
 
 def test_usb_template_proposes_as_one_unverified_proposal(example_path: Path) -> None:
@@ -392,17 +407,17 @@ def test_usb_vbus_protection_options(example_path: Path) -> None:
     loaded = TemplateLibrary().get(USB)
     assert loaded is not None
     kw: dict[str, Any] = {"board": "main", "instance": "USB", "bindings": USB_BIND}
-    with pytest.raises(TemplateError) as caught:  # the TVS0500 datasheet is not read yet
-        instantiate(loaded.definition, project.model, project.library, **kw,
-                    params={"vbus_protection": "tvs0500"})  # fmt: skip
-    assert [i.code for i in caught.value.issues] == ["template-uncited"]
-    assert "tvs0500-ds" in caught.value.issues[0].message
     surge = instantiate(loaded.definition, project.model, project.library, **kw,
-                        params={"vbus_protection": "tvs0500"}, allow_pending=True)  # fmt: skip
+                        params={"vbus_protection": "tvs0500"})  # fmt: skip
     d1 = next(c for c in surge.components if c.ref == "D1")
-    assert (d1.local, d1.part) == ("D_VBUS_SURGE", "ti/tvs0500-drv")
+    assert (d1.local, d1.part, d1.footprint) == ("D_VBUS_SURGE", "ti/tvs0500-drv", None)
     assert "D1.IN" in surge.nets["VBUS"] and "D1.GND" in surge.nets["GND"]
     assert "D_VBUS" not in {c.local for c in surge.components}
+    result = project.batch(surge.ops)
+    assert result.ok, result.errors
+    found = {(w.code, w.where) for w in result.warnings}
+    # stand-off 5 V below vSafe5V max 5.5 V, breakdown 7.5 V min: a margin, not an error
+    assert ("rating-margin", "components.D1.IN") in found
     with pytest.raises(TemplateError):
         instantiate(loaded.definition, project.model, project.library, **kw,
                     params={"vbus_protection": "smbj5"})  # fmt: skip
