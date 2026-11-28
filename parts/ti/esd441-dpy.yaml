@@ -9,7 +9,7 @@
 #     ESD441 symbol and no generic unidirectional TVS symbol with IO/GND pins.
 #   - Footprint: KiCad 9.0.0 Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm. Its pads (0.3 x 0.5 mm
 #     at +/-0.35 mm) match TI's DPY0002A land pattern (pp. 17-18); its corner radius is 0.075 mm
-#     against TI's 0.05 mm.
+#     against TI's 0.05 mm, accepted by Eli (docs/REVIEW.md item 5, 2026-11-27).
 id: ti/esd441-dpy
 kind: protection
 prefix: D

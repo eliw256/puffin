@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "Puffin")(type "KiCad")(uri "${KIPRJMOD}/../../../parts/symbols/Puffin.kicad_sym")(options "")(descr "Puffin's own symbols, in this repository"))
+)

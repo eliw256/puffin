@@ -24,6 +24,7 @@ class TemplateLoadError(Exception):
 class LoadedTemplate:
     definition: TemplateDefinition
     path: Path  # the template.yaml
+    layout_checked: bool = False  # the stored layout matched the template (kicad-cli)
 
     @property
     def folder(self) -> Path:
@@ -66,8 +67,30 @@ class TemplateLibrary:
         for root in self.roots:
             path = root / template_id / "template.yaml"
             if path.is_file():
-                return LoadedTemplate(parse_template(template_id, path), path)
+                template = parse_template(template_id, path)
+                return LoadedTemplate(template, path, self._check_layout(template, path))
         return None
+
+    def _check_layout(self, template: TemplateDefinition, path: Path) -> bool:
+        """A stored layout must match the template; a mismatch fails the load. False when
+        there is no layout, or kicad-cli is not available to check it."""
+        if template.layout is None:
+            return False
+        from puffin.library import PartLibrary
+        from puffin.library.loader import bundled_parts_dir
+        from puffin.templates.layout_check import layout_differences
+
+        parts = [r.parent / "parts" for r in self.roots if (r.parent / "parts").is_dir()]
+        library = PartLibrary(list(dict.fromkeys([*parts, bundled_parts_dir()])))
+        problems = layout_differences(template, path.parent / template.layout, library)
+        if problems is None:
+            return False
+        if problems:
+            raise TemplateLoadError(
+                f"{path}: layout {template.layout} does not match the template: "
+                + "; ".join(problems)
+            )
+        return True
 
 
 def parse_template(template_id: str, path: Path) -> TemplateDefinition:
@@ -80,4 +103,12 @@ def parse_template(template_id: str, path: Path) -> TemplateDefinition:
         raise TemplateLoadError(
             f"{path}: file declares id '{template.id}', expected '{template_id}'"
         )
+    if template.layout is not None:
+        layout = path.parent / template.layout
+        if not layout.resolve().is_relative_to(path.parent.resolve()):
+            raise TemplateLoadError(f"{path}: layout {template.layout} is outside the template")
+        try:
+            template.set_layout_bytes(layout.read_bytes())
+        except OSError as exc:
+            raise TemplateLoadError(f"{path}: layout {template.layout}: {exc}") from exc
     return template

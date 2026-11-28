@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 PENDING = "TODO(verify)"
 _LOCAL = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
@@ -139,6 +139,8 @@ class TemplateDefinition(_TemplateModel):
     rules: list[Rule] = Field(default_factory=list)
     layout: str | None = None  # stored layout schematic, relative to the template folder
     notes: str | None = None
+    # sha256 of the layout file's bytes, set by the loader; part of content_sha256
+    _layout_sha256: str | None = PrivateAttr(default=None)
 
     @field_validator("nets", mode="before")
     @classmethod
@@ -217,9 +219,15 @@ class TemplateDefinition(_TemplateModel):
 
     # --- status ------------------------------------------------------------------------
 
+    def set_layout_bytes(self, data: bytes) -> None:
+        self._layout_sha256 = hashlib.sha256(data).hexdigest()
+
     def content_sha256(self) -> str:
-        """Hash of everything except `review` (the layout file and docs are not included)."""
+        """Hash of everything except `review`, including the layout file's bytes when there is
+        one (docs/ extracts are not included)."""
         data = self.model_dump(mode="json", by_alias=True, exclude={"review"})
+        if self._layout_sha256 is not None:
+            data["layout_sha256"] = self._layout_sha256
         canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

@@ -67,6 +67,8 @@ class WritebackPlan:
     verified: bool = False
     diff: str = ""
     edits: list[str] = field(default_factory=list)
+    # other project files written in the same transaction: path -> (bytes before or None, after)
+    extra_files: dict[str, tuple[bytes | None, bytes]] = field(default_factory=dict)
 
     @property
     def original_sha256(self) -> str:
@@ -80,6 +82,7 @@ class WritebackPlan:
             "moves": [m.describe() for m in self.moves],
             "verified": self.verified,
             "diff": self.diff,
+            "extra_files": sorted(self.extra_files),
         }
 
 

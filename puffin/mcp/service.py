@@ -578,7 +578,7 @@ class PuffinService:
                     "kicad-writeback",
                     f"kicad_schematic {plan.schematic}",
                     "applying also writes "
-                    + plan.schematic
+                    + ", ".join([plan.schematic, *sorted(plan.extra_files)])
                     + ": "
                     + "; ".join(plan.edits)
                     + " (verified with kicad-cli)",
@@ -800,6 +800,14 @@ class PuffinService:
                     "writeback-unavailable", proposal_id, f"{path.name} is open in KiCad",
                     "close it in KiCad, then propose again",
                 )  # fmt: skip
+            for rel, (before, _) in plan.extra_files.items():
+                target = self.root / rel
+                now = target.read_bytes() if target.is_file() else None
+                if now != before:
+                    raise ToolError(
+                        "stale-proposal", proposal_id, f"{rel} changed since this proposal",
+                        "propose again with writeback",
+                    )  # fmt: skip
         undo = project.inverse(proposal.ops)
         if proposal.writeback:
             result = self._apply_with_writeback(project, proposal)
@@ -816,6 +824,7 @@ class PuffinService:
         self._append_history(proposal, self._loaded_sha, undo)
         changed = [self.path.name] if proposal.ops else []
         changed += [plan.schematic for plan in proposal.writeback]
+        changed += [rel for plan in proposal.writeback for rel in sorted(plan.extra_files)]
         return {
             "ok": True,
             "applied": True,
@@ -827,7 +836,8 @@ class PuffinService:
     def _apply_with_writeback(self, project: Project, proposal: Proposal) -> EditResult:
         """Schematic(s), puffin.yaml and state.json together, or none of them."""
         schematics_touched = [plan.schematic for plan in proposal.writeback]
-        targets = checkpoint.files_for(self.path.name, schematics_touched)
+        extras = [rel for plan in proposal.writeback for rel in sorted(plan.extra_files)]
+        targets = checkpoint.files_for(self.path.name, schematics_touched) + extras
         originals = {rel: (self.root / rel).read_bytes() if (self.root / rel).is_file() else None
                      for rel in targets}  # fmt: skip
         source_before = project.dumps()
@@ -835,6 +845,8 @@ class PuffinService:
         try:
             for plan in proposal.writeback:
                 atomic_write(self.root / plan.schematic, plan.modified)
+                for rel, (_, data) in plan.extra_files.items():
+                    atomic_write(self.root / rel, data)
             result = project.batch(proposal.ops, from_kicad=proposal.kind.startswith("import"))
             if not result.ok:
                 raise RuntimeError("the edit no longer validates")

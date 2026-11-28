@@ -93,9 +93,17 @@ def test_writer_adds_the_block_verified_by_kicad(example_path: Path) -> None:
     root = example_path.parent
     plan = plan_additions(root, SCH, before, project.model, project.library, note=NOTE)  # type: ignore[arg-type]
     assert plan.available and plan.verified, plan.reason
-    # D1 (ESD441) uses Puffin's own symbol library, which the fixture's sym-lib-table doesn't
-    # list: KiCad warns about the library link, nothing else is new
-    assert plan.erc_new == ["warning lib_symbol_issues: Symbol D1 [TVS_Unidirectional_IO_GND]"]
+    # D1 (ESD441) uses a Puffin symbol: the writer copies it into the KiCad project and lists
+    # that copy in the project's sym-lib-table, so ERC has nothing new to say
+    assert plan.erc_new == []
+    files = plan.extra_files
+    assert sorted(files) == ["hw/robot/Puffin.kicad_sym", "hw/robot/sym-lib-table"]
+    symbols, table = files["hw/robot/Puffin.kicad_sym"], files["hw/robot/sym-lib-table"]
+    assert symbols[0] is None and b'(symbol "TVS_Unidirectional_IO_GND"' in symbols[1]
+    assert table[0] is not None and b'(name "Placeholder")' in table[1]
+    assert b'(uri "${KIPRJMOD}/Puffin.kicad_sym")' in table[1]
+    assert b"parts/symbols" not in table[1]  # never a path into Puffin's own folder
+    assert any("hw/robot/Puffin.kicad_sym: created with" in e for e in plan.edits)
     assert plan.joined_pins == ["U1.GPIO19", "U1.GPIO20"] or plan.joined_pins == [
         "U1.GPIO20",
         "U1.GPIO19",
@@ -171,13 +179,20 @@ def test_template_with_writeback_end_to_end(example_path: Path) -> None:
     assert plan["verified"] and plan["available"]
     codes = {w["code"] for w in proposal["warnings"]}
     assert "kicad-writeback" in codes and "kicad-overwrite" not in codes
-    service.apply_edit(proposal["proposal_id"])
+    table = root / "hw" / "robot" / "sym-lib-table"
+    symbols = root / "hw" / "robot" / "Puffin.kicad_sym"
+    table_before = table.read_bytes()
+    assert sorted(plan["extra_files"]) == ["hw/robot/Puffin.kicad_sym", "hw/robot/sym-lib-table"]
+    applied = service.apply_edit(proposal["proposal_id"])
+    assert "hw/robot/Puffin.kicad_sym" in applied["changed_artifacts"]
     assert schematic.read_bytes() != original
+    assert symbols.is_file() and b"Puffin.kicad_sym" in table.read_bytes()
     issues = {i["code"] for i in service.check()["issues"]}
     assert "writeback-unconfirmed" in issues and "kicad-drift" not in issues
     assert service.propose_import_kicad(adopt=False)["in_sync"]
     service.writeback_restore()
     assert schematic.read_bytes() == original
+    assert table.read_bytes() == table_before and not symbols.exists()  # restore undoes both
     assert "USB" not in Project.load(example_path).model.instances
 
 
@@ -270,21 +285,18 @@ def test_placement_follows_signal_flow_and_lints_clean(example_path: Path) -> No
 
 
 @needs_kicad
-def test_puffin_symbols_link_cleanly_once_the_library_is_listed(example_path: Path) -> None:
-    """The ESD441's symbol comes from parts/symbols/Puffin.kicad_sym; with that file in the
-    project's sym-lib-table as `Puffin`, KiCad's library-link warning goes away."""
-    from puffin.kicad.library import puffin_symbol_library
+def test_puffin_library_already_in_the_project_is_reused(example_path: Path) -> None:
+    """Once the project lists Puffin.kicad_sym and holds the symbol, nothing more is written."""
+    from puffin.kicad.additions import puffin_library_files
 
     root = example_path.parent
-    table = root / "hw" / "robot" / "sym-lib-table"
-    entry = (f'  (lib (name "Puffin")(type "KiCad")(uri "{puffin_symbol_library()}")'
-             '(options "")(descr ""))\n')  # fmt: skip
-    text = table.read_text()
-    table.write_text(text[: text.rstrip().rfind(")")] + entry + ")\n")
     project, before = placed(example_path)
-    plan = plan_additions(root, SCH, before, project.model, project.library, note=NOTE)  # type: ignore[arg-type]
-    assert plan.available and plan.verified, plan.reason
-    assert plan.erc_new == []
+    first = plan_additions(root, SCH, before, project.model, project.library, note=NOTE,  # type: ignore[arg-type]
+                           verify_with=None)  # fmt: skip
+    for rel, (_, data) in first.extra_files.items():
+        (root / rel).write_bytes(data)
+    again, notes = puffin_library_files(root, root / SCH, first.modified.decode())
+    assert again == {} and notes == []
 
 
 # --- stored layouts ----------------------------------------------------------------------------
@@ -395,10 +407,70 @@ def test_stored_layout_symbols_must_match_the_parts(example_path: Path) -> None:
 
 
 @needs_kicad
-def test_stored_layout_labels_must_name_template_nets(example_path: Path) -> None:
-    plan = plan_with_layout(example_path, ('(label "SENSE"', '(label "SENS"'))
-    assert not plan.available  # type: ignore[attr-defined]
-    assert "label SENS is not a template net" in plan.reason  # type: ignore[attr-defined]
+def test_layout_must_match_the_template_to_load(example_path: Path) -> None:
+    """Check 6a: kicad-cli's netlist of the layout must equal the template, by local refs and
+    template net names; a mismatch fails the load and names the difference."""
+    from puffin.templates.loader import TemplateLoadError
+
+    root, _ = with_layout(example_path, ('(label "SENSE"', '(label "SENS"'))
+    with pytest.raises(TemplateLoadError) as caught:
+        TemplateLibrary.for_project(root).get(LAYOUT_TID)
+    message = str(caught.value)
+    assert "the layout's net SENS (R_PD.1) is not a template net or port" in message
+    assert "net SENSE is not in the layout" in message
+
+
+@needs_kicad
+def test_layout_mismatches_are_named(tmp_path: Path) -> None:
+    import shutil
+
+    from puffin.templates.loader import TemplateLoadError
+
+    def load(edit: Callable[[str], str]) -> str:
+        root = tmp_path / str(len(list(tmp_path.iterdir())))
+        shutil.copytree(LAYOUT_FIXTURE, root / "templates")
+        folder = root / "templates" / LAYOUT_TID
+        (folder / "template.yaml").write_text(
+            (folder / "template.yaml").read_text() + "layout: layout.kicad_sch\n"
+        )
+        (folder / "layout.kicad_sch").write_text(edit((folder / "layout.kicad_sch").read_text()))
+        with pytest.raises(TemplateLoadError) as caught:
+            TemplateLibrary([root / "templates"]).get(LAYOUT_TID)
+        return str(caught.value)
+
+    # the wire from J pin 3 to the DM label removed: DM loses J.3
+    cut = load(lambda t: t.replace("(xy 96.52 104.14) (xy 93.98 104.14)",
+                                   "(xy 99.06 116.84) (xy 99.06 119.38)"))  # fmt: skip
+    assert "net DM is not in the layout" in cut and "J.3 is missing" not in cut
+    # R_PD renamed: it is no longer a template component
+    renamed = load(lambda t: t.replace('"R_PD"', '"R_PX"'))
+    assert (
+        "R_PD is not drawn" in renamed
+        and "R_PX is drawn but is not a template component" in renamed
+    )
+
+
+def test_layout_counts_toward_the_template_hash(tmp_path: Path) -> None:
+    """Item 4: editing the drawing changes content_sha256, so a verified template turns
+    unverified when its layout changes."""
+    import shutil
+
+    shutil.copytree(LAYOUT_FIXTURE, tmp_path / "templates")
+    folder = tmp_path / "templates" / LAYOUT_TID
+    from puffin.templates.loader import parse_template
+
+    plain = parse_template(LAYOUT_TID, folder / "template.yaml").content_sha256()
+    (folder / "template.yaml").write_text(
+        (folder / "template.yaml").read_text() + "layout: layout.kicad_sch\n"
+    )
+    with_drawing = parse_template(LAYOUT_TID, folder / "template.yaml").content_sha256()
+    layout = folder / "layout.kicad_sch"
+    layout.write_text(layout.read_text().replace("(at 121.92 104.14 0)", "(at 124.46 104.14 0)", 1))
+    moved = parse_template(LAYOUT_TID, folder / "template.yaml").content_sha256()
+    assert len({plain, with_drawing, moved}) == 3
+    (folder / "docs").mkdir()
+    (folder / "docs" / "note.md").write_text("extracts are not hashed")
+    assert parse_template(LAYOUT_TID, folder / "template.yaml").content_sha256() == moved
 
 
 @needs_kicad

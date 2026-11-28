@@ -33,7 +33,8 @@ KiCad 9.0.0 has `Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm` (TI's DPY0002A by n
 reading the `.kicad_mod` on 2026-11-27: pad 1 at x = −0.35 mm and pad 2 at x = +0.35 mm, each
 0.3 mm × 0.5 mm. That matches TI's land pattern (0.7 mm centres, 0.3 × 0.5 mm pads). One
 difference: the corners are roundrect ratio 0.25, which is a 0.075 mm radius, against TI's
-0.05 mm. Pad 1 is IO, as in Table 4-1.
+0.05 mm; Eli accepted that difference (docs/REVIEW.md item 5, 2026-11-27). Pad 1 is IO, as in
+Table 4-1.
 
 The Nexperia-style `Diode_SMD:D_SOD-882` (also DFN1006-2) does not match: its pads are
 0.4 mm × 0.7 mm.

@@ -31,6 +31,7 @@ from puffin.kicad.layout import (
     Layout,
     check_symbols,
     net_names,
+    orphaned,
     read_layout,
     uuid_of,
 )
@@ -618,6 +619,8 @@ def plan_additions(
         )
         plan.modified = modified.encode("utf-8")
         plan.area, plan.on_page = area, on_page
+        plan.extra_files, library_notes = puffin_library_files(project_dir, path, modified)
+        plan.edits += library_notes
         plan.joined_pins = [j.endpoint for j in joins]
         plan.lint = lint(modified, text, pin_nets=_pin_nets(after, library),
                          ground_nets=_ground_nets(after, library),
@@ -640,11 +643,82 @@ def plan_additions(
             )
             plan.verified = True
             if erc:
-                plan.erc_new = erc_difference(path, plan.modified, set(new_refs))
+                beside = {Path(rel).relative_to(Path(schematic).parent).as_posix(): data
+                          for rel, (_, data) in plan.extra_files.items()}  # fmt: skip
+                plan.erc_new = erc_difference(path, plan.modified, set(new_refs), beside)
         plan.available = True
     except (Refusal, SchematicError, LibraryError, OSError) as exc:
         plan.reason = str(exc)
     return plan
+
+
+PUFFIN_URI = "${KIPRJMOD}/Puffin.kicad_sym"
+
+
+def puffin_library_files(
+    project_dir: Path, schematic: Path, modified: str
+) -> tuple[dict[str, tuple[bytes | None, bytes]], list[str]]:
+    """The KiCad project changes that let it find the Puffin symbols the edit places: those
+    symbols copied into `Puffin.kicad_sym` in the schematic's folder (only the ones used) and a
+    `Puffin` entry in its sym-lib-table. Never a path into Puffin's own folder, which would
+    break when the project moves to another machine."""
+    from puffin.kicad.library import _block, _symbols, puffin_symbol_library
+
+    used = sorted({lib.split(":", 1)[1] for lib in
+                   re.findall(r'\(lib_id "(Puffin:[^"]+)"\)', modified)})  # fmt: skip
+    if not used:
+        return {}, []
+    folder = schematic.parent
+    rel = folder.relative_to(project_dir)
+    files: dict[str, tuple[bytes | None, bytes]] = {}
+    notes: list[str] = []
+
+    table = folder / "sym-lib-table"
+    table_before = table.read_bytes() if table.is_file() else None
+    table_text = table_before.decode("utf-8") if table_before is not None else ""
+    entry = re.search(r'\(lib\s+\(name\s+"Puffin"\)[^\n]*?\(uri\s+"([^"]+)"\)', table_text)
+    if entry is not None and entry[1] != PUFFIN_URI:
+        notes.append(f"{(rel / 'sym-lib-table').as_posix()} already lists a Puffin library at "
+                     f"{entry[1]}; left as it is")  # fmt: skip
+        return {}, notes
+    if entry is None:
+        line = (f'  (lib (name "Puffin")(type "KiCad")(uri "{PUFFIN_URI}")(options "")'
+                '(descr "Symbols placed by Puffin"))\n')  # fmt: skip
+        if table_before is None:
+            new_table = f"(sym_lib_table\n  (version 7)\n{line})\n"
+        else:
+            close = table_text.rstrip().rfind(")")
+            new_table = table_text[:close] + line + table_text[close:].lstrip("\n")
+            if not new_table.endswith("\n"):
+                new_table += "\n"
+        files[(rel / "sym-lib-table").as_posix()] = (table_before, new_table.encode("utf-8"))
+        notes.append(f"{(rel / 'sym-lib-table').as_posix()}: "
+                     f"{'created with' if table_before is None else 'added'} library Puffin "
+                     f"({PUFFIN_URI})")  # fmt: skip
+
+    source = puffin_symbol_library().read_text(encoding="utf-8")
+    from puffin.kicad.schematic import parse as parse_sexpr
+
+    ours = _symbols(parse_sexpr(source, "kicad_symbol_lib"))
+    target = folder / "Puffin.kicad_sym"
+    target_before = target.read_bytes() if target.is_file() else None
+    if target_before is not None:
+        text = target_before.decode("utf-8")
+        have = set(_symbols(parse_sexpr(text, "kicad_symbol_lib")))
+    else:
+        text = '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "puffin")\n' \
+               '\t(generator_version "9.0")\n)\n'  # fmt: skip
+        have = set()
+    missing = [name for name in used if name not in have]
+    if missing:
+        close = text.rstrip().rfind(")")
+        blocks = "".join(_block(source, ours[name]) + "\n" for name in missing)
+        text = text[:close].rstrip("\n") + "\n" + blocks + ")\n"
+        files[(rel / "Puffin.kicad_sym").as_posix()] = (target_before, text.encode("utf-8"))
+        notes.append(f"{(rel / 'Puffin.kicad_sym').as_posix()}: "
+                     f"{'created with' if target_before is None else 'added'} "
+                     f"{', '.join(missing)}")  # fmt: skip
+    return files, notes
 
 
 def _pin_nets(model: ProjectModel, library: PartLibrary) -> dict[tuple[str, str], str | None]:
@@ -959,6 +1033,9 @@ def _layout_blocks(
         loaded = templates.get(spec.template)
         if loaded is None or not loaded.definition.layout:
             continue
+        if not loaded.layout_checked:
+            raise Refusal(f"the stored layout of {spec.template} could not be checked against "
+                          "the template (kicad-cli is needed)")  # fmt: skip
         layout = read_layout(loaded.folder / loaded.definition.layout)
         lib_ids: dict[str, str] = {}
         for local, ref in spec.components.items():
@@ -992,7 +1069,12 @@ def _place_layout(writer: _Writer, block: _LayoutBlock, after: ProjectModel) -> 
         return f"layout:{block.instance}:{uuid_of(node)}"
 
     notes: list[str] = []
+    skipped = {r for r, i in layout.sch.instances.items()
+               if not i.lib_id.startswith("power:") and r not in block.spec.components}  # fmt: skip
+    gone = orphaned(layout, skipped)
     for local, drawn in layout.sch.instances.items():
+        if uuid_of(drawn.node) in gone:
+            continue
         placed = {n: FieldPlacement(moved(f.at), f.angle, f.justify, f.hidden)
                   for n, f in layout.fields.get(local, {}).items()}  # fmt: skip
         if drawn.lib_id.startswith("power:"):
@@ -1004,10 +1086,11 @@ def _place_layout(writer: _Writer, block: _LayoutBlock, after: ProjectModel) -> 
                               "a template net")  # fmt: skip
             lib_id = writer.power_values.get(net)
             if lib_id is None:
-                raise Refusal(
-                    f"stored layout of {block.template}: {value} is bound to {net}, which has "
-                    "no power symbol in the schematic; draw a label"
-                )
+                # the bound net is drawn with labels in this schematic: a label at the pin
+                outward = 270 if "GND" in value.upper() else 90
+                writer.label(net, moved(drawn.at), outward, key(drawn.node))
+                notes.append(f"{block.instance}: power symbol {value} drawn as label {net}")
+                continue
             writer.symbol_for(lib_id)
             pwr = writer.next_power_ref()
             pwr_props = [("Reference", pwr, False), ("Value", net, True),
@@ -1019,7 +1102,7 @@ def _place_layout(writer: _Writer, block: _LayoutBlock, after: ProjectModel) -> 
             continue
         if local not in block.spec.components:
             notes.append(f"{block.instance}: {local} is left out by its parameters; its "
-                         "layout symbol is skipped")  # fmt: skip
+                         "layout symbol and the wiring only it uses are skipped")  # fmt: skip
             continue
         ref = block.spec.components[local]
         component = after.components[ref]
@@ -1044,13 +1127,18 @@ def _place_layout(writer: _Writer, block: _LayoutBlock, after: ProjectModel) -> 
             f"{fmt(moved(drawn.at)[1])})" + ("; DNP" if component.dnp else "")
         )
     for wire in layout.sch.wires:
-        writer.wire(moved(wire.a), moved(wire.b), key(wire.node))
+        if uuid_of(wire.node) not in gone:
+            writer.wire(moved(wire.a), moved(wire.b), key(wire.node))
     for marker in layout.sch.markers:
+        if uuid_of(marker.node) in gone:
+            continue
         if marker.kind == "junction":
             writer.junction(moved(marker.at), key(marker.node))
         else:
             writer.no_connect(moved(marker.at), key(marker.node))
     for label in layout.sch.labels:
+        if uuid_of(label.node) in gone:
+            continue
         if label.kind != "label":
             raise Refusal(f"stored layout of {block.template}: {label.kind} {label.name}; "
                           "use local labels")  # fmt: skip
@@ -1159,8 +1247,11 @@ def verify_additions(
         raise Refusal("verification failed: the edited schematic does not match the edited graph")
 
 
-def run_erc(schematic: Path, text: bytes | None = None) -> list[dict[str, Any]]:
-    """kicad-cli's ERC violations for the schematic (or a copy with `text`)."""
+def run_erc(
+    schematic: Path, text: bytes | None = None, extra: Mapping[str, bytes] | None = None
+) -> list[dict[str, Any]]:
+    """kicad-cli's ERC violations for the schematic (or a copy with `text`, and with `extra`
+    files, named relative to the schematic's folder, written beside it)."""
     exe = find_kicad_cli()
     if exe is None:
         raise KiCadCliError("kicad-cli not found")
@@ -1176,6 +1267,8 @@ def run_erc(schematic: Path, text: bytes | None = None) -> list[dict[str, Any]]:
         target = folder / schematic.name
         if text is not None:
             target.write_bytes(text)
+        for name, data in (extra or {}).items():
+            (folder / name).write_bytes(data)
         report = Path(tmp) / "erc.json"
         subprocess.run(
             [
@@ -1204,11 +1297,13 @@ def _describe(violation: dict[str, Any]) -> str:
     return f"{violation.get('severity', '')} {violation.get('type', '')}: {items}".strip()
 
 
-def erc_difference(path: Path, modified: bytes, new_refs: set[str]) -> list[str]:
+def erc_difference(
+    path: Path, modified: bytes, new_refs: set[str], extra: Mapping[str, bytes] | None = None
+) -> list[str]:
     """ERC violations present after the edit and not before (by type and description)."""
     try:
         before = {_describe(v) for v in run_erc(path)}
-        after = [_describe(v) for v in run_erc(path, modified)]
+        after = [_describe(v) for v in run_erc(path, modified, extra)]
     except (KiCadCliError, subprocess.TimeoutExpired, ValueError) as exc:
         return [f"ERC could not run: {exc}"]
     return sorted({v for v in after if v not in before})

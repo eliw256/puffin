@@ -144,3 +144,50 @@ def check_symbols(
 def uuid_of(node: Node) -> str:
     found = node.child("uuid")
     return found.atoms()[0] if found is not None and found.atoms() else ""
+
+
+def orphaned(layout: Layout, skipped: set[str]) -> set[str]:
+    """uuids of the wires, junctions, labels, no-connects and power symbols that connect only to
+    pins of `skipped` symbols (components an option leaves out): they go with those symbols."""
+    if not skipped:
+        return set()
+    sch = layout.sch
+    try:
+        pins = {ref: {p.point for p in sch.pin_ends(ref)} for ref in sch.instances}
+    except SchematicError as exc:
+        raise Refusal(f"layout {layout.path.name}: {exc}") from exc
+    # groups of connected points: wire ends, joined where they meet or touch a wire's middle
+    points: list[Point] = [p for w in sch.wires for p in (w.a, w.b)]
+    points += [lb.at for lb in sch.labels] + [m.at for m in sch.markers]
+    points += [p for ps in pins.values() for p in ps]
+    parent: dict[Point, Point] = {p: p for p in points}
+
+    def find(p: Point) -> Point:
+        while parent[p] != p:
+            parent[p] = parent[parent[p]]
+            p = parent[p]
+        return p
+
+    def union(a: Point, b: Point) -> None:
+        parent[find(a)] = find(b)
+
+    for wire in sch.wires:
+        union(wire.a, wire.b)
+        for p in points:
+            if wire.passes_through(p):
+                union(p, wire.a)
+    power = {r for r, i in sch.instances.items() if i.lib_id.startswith("power:")}
+    reaches: dict[Point, set[str]] = {}
+    for ref, ends in pins.items():
+        if ref in power:
+            continue
+        for p in ends:
+            reaches.setdefault(find(p), set()).add(ref)
+    dead = {root for root, refs in reaches.items() if refs and refs <= skipped}
+    drop: set[str] = set()
+    drop |= {uuid_of(w.node) for w in sch.wires if find(w.a) in dead}
+    drop |= {uuid_of(lb.node) for lb in sch.labels if find(lb.at) in dead}
+    drop |= {uuid_of(m.node) for m in sch.markers if find(m.at) in dead}
+    drop |= {uuid_of(sch.instances[r].node) for r in power
+             if any(find(p) in dead for p in pins[r])}  # fmt: skip
+    return drop

@@ -672,9 +672,8 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   them. Lint, kicad-cli verification and ERC run as for any addition.
 
   Tested with a hand-drawn layout of the test template
-  (`tests/fixtures/templates/test/usb-like/layout.kicad_sch`). The USB-C template has no layout
-  yet; Eli draws it. The layout file is outside `content_sha256` (§b), so a verified template's
-  layout can change without unverifying it. That's a question for Eli.
+  (`tests/fixtures/templates/test/usb-like/layout.kicad_sch`). The USB-C template's layout was
+  seeded on 2026-11-28 from the signal-flow placement (see below).
 - **Verification** also refuses a net name that KiCad splits into two nets ("/X" and "X").
   Pads are compared by name with the sheet path dropped, so such a split would otherwise pass.
   KiCad 9 joins a root-sheet local label with a power net of the same name (checked), so this is
@@ -693,3 +692,41 @@ Until then, the template can't load as cited, so it can't pass (rule b).
 - **Pending citations** block instantiation only when the chosen options use them. The USB-C
   template's `tvs0500` option is refused until the TVS0500 datasheet is read. `template
   verify` still needs every citation filled.
+
+## As built: review of run 2 (2026-11-28, docs/REVIEW.md items 1-7)
+
+- **Layout in the hash (item 4).** `content_sha256` now includes the layout file's bytes. This
+  supersedes §b, which left the layout out. Editing the drawing therefore unverifies a verified
+  template. The `docs/` extracts stay out of the hash.
+- **Layout checked on load (item 6a, `puffin/templates/layout_check.py`).** kicad-cli exports
+  the layout's netlist. The load fails, naming each difference, unless:
+  - its components are exactly the template's local names;
+  - every net is a template net or port with the same name and the same pads (all pads of each
+    pin), drawn with a label or power symbol;
+  - every pin on no template net is unconnected.
+
+  Every component counts, including the alternatives an option chooses between (`when`), so one
+  drawing covers every option. When a symbol is skipped for the chosen option, the wires,
+  labels, power symbols and markers that reach only its pins are skipped too. Without kicad-cli
+  the template still loads, but the writer refuses to use an unchecked layout. Results are
+  cached by content hash and path.
+- **Power symbols in a layout** become a label when the bound net has no power symbol in the
+  target schematic: ground points down, supplies point up.
+- **USB-C layout (item 6b).** `templates/puffin/usb-c-sink-usb2/layout.kicad_sch` was seeded
+  from the signal-flow placement, plus D_VBUS_SURGE (the TVS0500 option) beside D_VBUS.
+  - `layout.kicad_pro` and a `sym-lib-table` beside it let KiCad open it standalone. The table
+    lists the Puffin library by a path relative to the repository
+    (`${KIPRJMOD}/../../../parts/symbols/Puffin.kicad_sym`).
+  - It passes check 6a. Eli tidies it in KiCad.
+- **Puffin symbols in KiCad projects (item 1).** When an edit places a `Puffin:` symbol, the
+  writer plans two more files in the schematic's folder:
+  - `Puffin.kicad_sym`, holding only the symbols used (it is created, or the missing symbols are
+    added; existing ones are kept);
+  - a `Puffin` entry, `${KIPRJMOD}/Puffin.kicad_sym`, in `sym-lib-table`, created when the table
+    is missing.
+
+  An existing Puffin entry pointing elsewhere is left alone and noted. Both files appear in the
+  proposal's edits and `extra_files`, are checked for staleness at apply, are written in the
+  same transaction and are saved in the checkpoint, so restore undoes them (or deletes a created
+  file). ERC runs with them in place, and D1's `lib_symbol_issues` warning is gone.
+  - Symbol lookup now skips sym-lib-table entries whose file doesn't exist.

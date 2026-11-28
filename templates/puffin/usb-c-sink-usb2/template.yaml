@@ -127,7 +127,7 @@ citations:
   esd441-footprint:
     document: "KiCad 9.0.0 footprint library, Package_SON.pretty; TI ESD441 datasheet SLVSH26C Rev. C, DPY0002A pp. 17-18"
     location: "Texas_DPY0002A_0.6x1mm_P0.65mm: pads 1 and 2, 0.3 x 0.5 mm at +/-0.35 mm; TI land pattern 0.3 x 0.5 mm pads, 0.7 mm centres"
-    note: "pad sizes and positions match TI's example board layout; corner radius 0.075 mm in KiCad against 0.05 mm in TI's drawing. Checked by reading the .kicad_mod, 2026-11-27"
+    note: "pad sizes and positions match TI's example board layout; corner radius 0.075 mm in KiCad against 0.05 mm in TI's drawing, accepted by Eli (REVIEW.md item 5, 2026-11-27). Checked by reading the .kicad_mod, 2026-11-27"
   vbus-choice-2026-11-27:
     document: "VBUS protection choice by Eli, 2026-11-27"
     location: "TI ESD441, DPY package (ESD441DPYR); TVS0500 as the surge option"
@@ -322,6 +322,8 @@ nets:
   DM: [R_DM.2, C_DM.1]
 assignments:
   usb_serial_jtag: {dp: DP, dm: DM}
+# Stored layout: drawn in KiCad (open layout.kicad_pro beside it); checked against this file on load.
+layout: layout.kicad_sch
 rules:
   - same_component: [DP, DM]
     description: D+ and D- go to one MCU's USB Serial/JTAG pins

@@ -69,7 +69,7 @@ def library_paths(schematic_dir: Path) -> dict[str, Path]:
             continue
         for name, uri in _LIB_ENTRY.findall(table.read_text(encoding="utf-8")):
             resolved = re.sub(r"\$\{(\w+)\}", lambda m: variables.get(m[1], m[0]), uri)
-            if "${" not in resolved:
+            if "${" not in resolved and Path(resolved).is_file():
                 found.setdefault(name, Path(resolved))
     if stock is not None:
         for library in stock.glob("*.kicad_sym"):
