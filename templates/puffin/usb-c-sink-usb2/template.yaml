@@ -34,7 +34,12 @@ summary: >-
   VBUS, USB 2.0 data to the ESP32-S3's USB Serial/JTAG pins through reserved series resistors
   and capacitors, VBUS out to the power net.
 review:
-  status: unverified
+  status: verified
+  version: 1
+  reviewer: Eli
+  date: '2026-11-29'
+  content_sha256: 1edfbe570151fd2bb21e9d14a56ec1657c54cbb4433a6e7a6d6330b1533d8811
+  notes: Verified sources and layout
 citations:
   esp-usb:
     document: "ESP32-S3 Hardware Design Guidelines, Release master (docs.espressif.com, PDF of Nov 27, 2026)"
@@ -250,8 +255,7 @@ components:
     part: ti/esd441-dpy
     value: ESD441DPYR
     footprint: "Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm"
-    cite: [esd441-ds, esd441-footprint, ti-usb-requirements, ti-usb-typec-table, ti-usb-typec-figure,
-           esp-power, pd-vsafe5v, review-2026-11-27, vbus-choice-2026-11-27]
+    cite: [esd441-ds, esd441-footprint, ti-usb-requirements, ti-usb-typec-table, ti-usb-typec-figure, esp-power, pd-vsafe5v, review-2026-11-27, vbus-choice-2026-11-27]
     role: >-
       dedicated VBUS ESD diode, IO on VBUS and GND on ground, close to the receptacle (TI
       Figure 7-2). Stand-off 5.5 V meets vSafe5V max (5.5 V); breakdown 6 V minimum.

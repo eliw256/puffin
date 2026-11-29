@@ -13,6 +13,7 @@ from ruamel.yaml import YAML
 
 from puffin.cli.main import main
 from puffin.core import Project
+from puffin.kicad.export import find_kicad_cli
 from puffin.mcp.service import PuffinService
 from puffin.templates.instantiate import TemplateError, allocate, instantiate
 from puffin.templates.loader import TemplateLibrary
@@ -317,12 +318,16 @@ USB = "puffin/usb-c-sink-usb2"
 USB_BIND = {"DP": "U1.GPIO20", "DM": "U1.GPIO19", "VBUS": "VBUS", "GND": "GND", "VDD": "+3V3"}
 
 
-def test_usb_template_loads_unverified_with_its_pending_citations() -> None:
+def test_usb_template_is_verified_by_eli_for_its_current_content() -> None:
+    """Eli verified the USB-C template on 2026-11-29. The status holds only while the content
+    (layout included) still matches the hash he signed off."""
     loaded = TemplateLibrary().get(USB)
     assert loaded is not None
     template = loaded.definition
-    assert template.status() == ("unverified", "never verified")
+    assert template.status() == ("verified", "verified by Eli on 2026-11-29")
+    assert template.review.content_sha256 == template.content_sha256()
     assert template.pending_citations == []
+    assert loaded.layout_checked or find_kicad_cli() is None
 
 
 def test_pending_citations_block_only_the_options_that_use_them(root: Path) -> None:
@@ -343,11 +348,11 @@ def test_pending_citations_block_only_the_options_that_use_them(root: Path) -> N
     assert [i.code for i in caught.value.issues] == ["template-uncited"]
 
 
-def test_usb_template_proposes_as_one_unverified_proposal(example_path: Path) -> None:
+def test_usb_template_proposes_as_one_verified_proposal(example_path: Path) -> None:
     result = PuffinService(example_path).propose_template(USB, "main", "USB", USB_BIND)
     assert result["ok"], result
-    assert "template-unverified" in {w["code"] for w in result["warnings"]}
-    assert result["template"]["status"] == "unverified"
+    assert "template-unverified" not in {w["code"] for w in result["warnings"]}
+    assert result["template"]["status"] == "verified"
 
 
 def test_usb_template_structure_forms_a_valid_batch(example_path: Path) -> None:
