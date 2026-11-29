@@ -102,6 +102,23 @@ def build_server(path: Path) -> MCPServer:
         return tool_result(lambda: service.legal_pins(component, peripheral, signal))
 
     @server.tool(annotations=READ)
+    def library_search(
+        query: Annotated[str, Field(description="an ID (DEC-11.4) or words ('USB-C VBUS diode')")],
+        limit: Annotated[int, Field(description="at most this many results (1-50)")] = 10,
+    ) -> CallToolResult:
+        """Search the Library of evidence (source extracts, citations, parts, templates,
+        decisions, run reports, reviews, design boards) by ID or content. Cite results by ID."""
+        return tool_result(lambda: service.library_search(query, limit))
+
+    @server.tool(annotations=READ)
+    def library_get(
+        id: Annotated[str, Field(description="a Library ID from library_search")],
+    ) -> CallToolResult:
+        """One Library item in full: its text, where it lives, its source and whether it was
+        read or is TODO(verify)."""
+        return tool_result(lambda: service.library_get(id))
+
+    @server.tool(annotations=READ)
     def get_part(
         part: Annotated[str, Field(description="part id, e.g. espressif/esp32-s3-wroom-1")],
     ) -> CallToolResult:

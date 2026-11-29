@@ -64,6 +64,7 @@ async def error_code(client: Client, tool: str, **arguments: Any) -> str:
 TOOLS = {
     "get_project", "query_pins", "query_net", "legal_pins", "get_part", "search_docs",
     "read_doc_section", "check", "propose_edit", "propose_import_kicad", "apply_edit", "generate",
+    "library_search", "library_get",
 }  # fmt: skip
 
 
@@ -72,6 +73,18 @@ async def test_tool_surface_and_annotations(client: Client) -> None:
     assert set(tools) == TOOLS
     writers = {n for n, t in tools.items() if not t.annotations.read_only_hint}  # type: ignore[union-attr]
     assert writers == {"apply_edit", "generate"}
+
+
+async def test_library_tools(client: Client) -> None:
+    """Library search and get over MCP: the bundled template's citations are evidence with IDs."""
+    found = await ok(client, "library_search", query="vSafe5V", limit=5)
+    ids = [r["id"] for r in found["results"]]
+    assert "SRC-puffin/usb-c-sink-usb2#pd-vsafe5v" in ids
+    item = await ok(client, "library_get", id="SRC-puffin/usb-c-sink-usb2#pd-vsafe5v")
+    assert item["status"] == "read" and "4.75 V min" in item["body"]
+    assert item["source"]["location"].startswith("Section 4.7.3")
+    assert await error_code(client, "library_get", id="SRC-nope") == "not-found"
+    assert await error_code(client, "library_search", query="  ") == "invalid-argument"
 
 
 async def test_propose_edit_schema_lists_every_operation(client: Client) -> None:

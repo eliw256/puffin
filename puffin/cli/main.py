@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from puffin import __version__
-from puffin.cli import edit, gen, importer, templates
+from puffin.cli import edit, gen, importer, library, templates
 from puffin.core import Issue, Project, ProjectLoadError, Severity, sort_issues
 from puffin.core.views import board_view, bom
 from puffin.generators import check_generation
@@ -138,6 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     importer.add_parser(commands)
     edit.add_parsers(commands)
     templates.add_parser(commands)
+    library.add_parser(commands)
 
     ui = commands.add_parser("ui", help="open the local web UI (binds 127.0.0.1 only)")
     ui.add_argument("path", nargs="?", default=".", help="puffin.yaml or its directory")
@@ -153,6 +154,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "no_project", False):
+        no_project: int = args.func(None, args)
+        return no_project
     if getattr(args, "project_optional", False) and args.path is None:
         # template list/show/verify work outside a project, on Puffin's bundled templates
         if not (Path.cwd() / "puffin.yaml").is_file():

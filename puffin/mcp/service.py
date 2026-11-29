@@ -48,6 +48,8 @@ MAX_PROPOSALS = 64
 
 MCP_CODES: dict[str, Severity] = {
     "internal-error": Severity.ERROR,
+    "invalid-argument": Severity.ERROR,
+    "invalid-library": Severity.ERROR,
     "invalid-template": Severity.ERROR,
     "kicad-cli-failed": Severity.ERROR,
     "not-found": Severity.ERROR,
@@ -654,6 +656,37 @@ class PuffinService:
             raise ToolError("not-found", template_id, f"no template '{template_id}'",
                             "call list_templates for the available ids")  # fmt: skip
         return loaded
+
+    # --- the Library (PROTOCOL.md §5) ---------------------------------------------------
+
+    def _library_index(self) -> Any:
+        from puffin.cli.library import library_index
+        from puffin.evidence import IndexError_
+
+        try:
+            return library_index(self.root)
+        except IndexError_ as exc:
+            raise ToolError("invalid-library", "library", str(exc),
+                            "give one of the items a different ID") from exc  # fmt: skip
+
+    def library_search(self, query: str, limit: int = 10) -> dict[str, Any]:
+        """Library items matching an ID or words, best first, each with a snippet."""
+        if not query.strip():
+            raise ToolError(
+                "invalid-argument", "query", "the query is empty",
+                "pass an ID like DEC-11.4 or words like 'USB-C VBUS diode'",
+            )  # fmt: skip
+        limit = max(1, min(int(limit), 50))
+        hits = self._library_index().search(query, limit)
+        return {"ok": True, "query": query, "results": [h.to_dict() for h in hits]}
+
+    def library_get(self, item_id: str) -> dict[str, Any]:
+        """One Library item in full: where it lives, its source and status, and its text."""
+        item = self._library_index().get(item_id)
+        if item is None:
+            raise ToolError("not-found", item_id, f"no Library item {item_id}",
+                            "call library_search to find IDs")  # fmt: skip
+        return {"ok": True, **item.to_dict()}
 
     def list_templates(self) -> dict[str, Any]:
         return list_templates(self._templates())
