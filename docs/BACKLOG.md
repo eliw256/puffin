@@ -3,6 +3,11 @@
 Not scheduled. Each item has one line of context. Move an item into a milestone note when it is
 taken on, and mark it done here when it lands.
 
+## Project
+- **`puffin init`: start a new project.** There is no way to begin one today: it would scaffold
+  `puffin.yaml`, the folder layout (parts, templates, hw, firmware) and a first board
+  (BRD-2026-11-28; PUFFIN_SPEC.md §12.1, step 1).
+
 ## Write-back
 - ~~**Present write-back as a choice, not a warning.**~~ Done in M4: the review panel's
   required "Puffin only" / "Puffin + schematic" choice.
@@ -38,6 +43,22 @@ taken on, and mark it done here when it lands.
   a second part.
 - **A documented procedure (later an MCP tool) for adding a part from a PDF datasheet**
   (spec §5.2).
+- **On-demand datasheet extraction for KiCad library parts.** Many KiCad symbols carry a
+  `Datasheet` link. When a part is chosen, fetch its datasheet (with the download rules), extract
+  pins and ratings with citations, have them reviewed once, and cache them in the Library. No
+  bulk ingestion (BRD-2026-11-28; PROTOCOL.md §5).
+
+## Protocol
+- **Implement the kernel in stages**, per `docs/PROTOCOL_IMPLEMENTATION.md` §e:
+  1. Library index and search;
+  2. Library items with front matter;
+  3. Channel;
+  4. persistent proposals and the state machine;
+  5. gate spike;
+  6. gate;
+  7. alerts.
+
+  It needs Eli's answers to the note's "Decisions for Eli" (D1–D6) first.
 
 ## Process
 - **After the M4 prototype is approved: watch one other engineer use it without explanation.**
