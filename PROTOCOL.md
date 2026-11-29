@@ -1,4 +1,11 @@
-# The Protocol, v0.1
+# The Protocol, v0.2
+
+Changelog: v0.2 (2026-11-29), run 4's changes 1-5, written on Eli's instruction (quoted in
+docs/REVIEW.md, "Review of run 4"). Under v0.2's own §7 and §8, a protocol change takes effect
+when Eli approves the GitHub PR that carries it. Interim approvals are GitHub PR approvals, and a reviewer's quotation
+is not an approval record (§8); connectivity is shared and reconciled (§4); signature scope
+(§7); the newest section goes at the bottom of both channel files (§6, §12); `TPL-`/`PRT-` IDs
+are references, not file names (§5). v0.1 (2026-11-28): first draft from the design board.
 
 > One source of truth. Many editors. Evidence for every decision. A human signs what matters.
 
@@ -7,7 +14,7 @@ several kinds of expertise (an engineer, a builder agent, a reviewer agent, spec
 the first project that follows it, and Puffin's own design is an instance of it: a square is a kind
 of rectangle.
 
-Source: Eli's design board "Puffin Nov 28" (docs/design/2026-11-28-board.md). Status: draft v0.1.
+Source: Eli's design board "Puffin Nov 28" (docs/design/2026-11-28-board.md). Status: draft v0.2.
 Changes to this document are themselves proposals and need Eli's approval.
 
 ---
@@ -66,12 +73,17 @@ hand-edited.
 
 | Artifact | Authoritative for | Derived from |
 |---|---|---|
-| `puffin.yaml` | Components, pins, nets, assignments, constraints, overrides, intent, instances | (KiCad for connectivity, via import) |
-| `.kicad_sch` | Connectivity and drawing | (Puffin write-back, verified) |
+| `puffin.yaml` | Components, pins, assignments, constraints, overrides, intent, instances; connectivity (shared, see below) | |
+| `.kicad_sch` | Drawing; connectivity (shared, see below) | |
 | Templates | Reviewed subcircuits: circuit, layout, citations | Library evidence |
 | Part files | Pin data and ratings | Datasheets (Library) |
 | Firmware headers | Nothing | `puffin.yaml` (generated) |
 | `.puffin/state.json` | Last sync point | Schematic + graph hashes |
+
+**Connectivity is shared and reconciled.** Both `puffin.yaml` and the schematic hold it, and
+neither simply derives from the other. Import brings KiCad's changes into the graph; verified
+write-back sends Puffin's changes into the schematic; `.puffin/state.json` records the last point
+where they agreed, and drift warnings flag either side changing since then.
 
 **Who edits what** (to be completed; see §14):
 
@@ -93,7 +105,8 @@ reports, conversations (channel messages), proposals and their outcomes, design 
 **Every item has:**
 - an **ID** with a type prefix: `SRC-` (source extract), `DEC-` (decision), `REV-` (review),
   `RUN-` (run report), `TST-` (test report), `MSG-` (channel message), `PRP-` (proposal),
-  `BRD-` (design board), `TPL-` and `PRT-` (templates and parts, by their existing ids);
+  `BRD-` (design board), `TPL-` and `PRT-` (templates and parts, by their existing ids, which
+  contain `/`: these IDs are references, not file names);
 - a title, author (person or agent), date, and links to related IDs;
 - for facts: the source document, location (section, table, page) and whether it was read or is
   `TODO(verify)`.
@@ -120,7 +133,8 @@ One open log, readable by everyone, with **@mentions**.
   It never counts as an approval of anything that needs the gate (§8).
 
 Interim implementation: `docs/RUN_REPORT.md` (builder → all) and `docs/REVIEW.md` (reviewer → all),
-with a "Decisions for Eli" section. These are the seed of the channel.
+with a "Decisions for Eli" section. In both files each new section is appended at the bottom, so
+the newest is last. These are the seed of the channel.
 
 ## 7. Proposals
 
@@ -133,6 +147,12 @@ decision.
 - the rationale, concise, with Library IDs as evidence;
 - verification results (§10) and risks;
 - decisions needed, each phrased as a question with options.
+
+**Which proposals need a signature.** Approved requires the engineer's signature (§8) for:
+template and part verification; write-back confirm and restore; decision-log entries; changes to
+this protocol; and every agent-authored proposal. The engineer's own edits (in the UI, KiCad or
+an editor) are the engineer acting directly (Principle 2): they still pass validation and are
+recorded in history, but need no separate signature.
 
 ### State machine
 
@@ -169,10 +189,12 @@ public key lives in the repository, so anyone, including agents, can verify an a
   wording, silence or a chat signal.
 - Every gated step checks for a valid signature before proceeding.
 
-**Interim mechanism (until passkeys exist), explicitly weaker:** an approval recorded in
-`docs/REVIEW.md` by the reviewer must quote the engineer's message verbatim with its date, and the
-engineer's message must have been an explicit approval. GitHub PR approvals from the engineer's
-account are an acceptable alternative. Interim approvals are labeled "interim" in the record.
+**Interim mechanism (until passkeys exist), explicitly weaker:** an approval is a GitHub PR
+approval from the engineer's account on the PR that carries the change (docs/GITHUB_GATE.md).
+Its strength rests on the engineer's GitHub account and on branch protection, which only the
+engineer configures. A reviewer may quote the engineer's message verbatim, with its date, in
+`docs/REVIEW.md`. That quotation is not an approval record: it authorizes a run's written scope,
+and never a gated step. Interim approvals are labeled "interim".
 
 ## 9. Escalation
 
@@ -215,7 +237,7 @@ anything, edit approval records, write decision-log entries attributed to the en
 gate or a check, or act on an unapproved item that requires the gate.
 
 **Agent onboarding (read in this order):** this protocol; the project spec; the decision log; the
-backlog; the latest review and run report.
+backlog; the latest review and run report (the newest section is at the bottom of each).
 
 **Run discipline:**
 - One run has one written scope. Stop conditions are part of the scope.
