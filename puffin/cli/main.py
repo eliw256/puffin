@@ -153,6 +153,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "project_optional", False) and args.path is None:
+        # template list/show/verify work outside a project, on Puffin's bundled templates
+        if not (Path.cwd() / "puffin.yaml").is_file():
+            result_: int = args.func(None, args)
+            return result_
+        args.path = "."
     try:
         target = Path(args.path).resolve()
         root = target if target.is_dir() else target.parent

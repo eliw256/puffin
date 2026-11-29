@@ -109,6 +109,28 @@ class ToolError(Exception):
         self.issue = Issue(MCP_CODES[code], code, where, message, hint)
 
 
+def list_templates(library: TemplateLibrary) -> dict[str, Any]:
+    """Every template in `library` with its status; a broken one reports its load error."""
+    entries = []
+    for template_id in library.ids():
+        try:
+            loaded = library.get(template_id)
+        except TemplateLoadError as exc:
+            entries.append({"id": template_id, "error": str(exc)})
+            continue
+        assert loaded is not None
+        entries.append(_template_summary(loaded.definition))
+    return {"ok": True, "templates": entries}
+
+
+def template_detail(template: TemplateDefinition) -> dict[str, Any]:
+    return {
+        "ok": True,
+        **_template_summary(template),
+        "definition": template.model_dump(mode="json", by_alias=True, exclude_none=True),
+    }
+
+
 def _template_summary(template: TemplateDefinition) -> dict[str, Any]:
     status, why = template.status()
     return {
@@ -634,24 +656,10 @@ class PuffinService:
         return loaded
 
     def list_templates(self) -> dict[str, Any]:
-        entries = []
-        for template_id in self._templates().ids():
-            try:
-                loaded = self._templates().get(template_id)
-            except TemplateLoadError as exc:
-                entries.append({"id": template_id, "error": str(exc)})
-                continue
-            assert loaded is not None
-            entries.append(_template_summary(loaded.definition))
-        return {"ok": True, "templates": entries}
+        return list_templates(self._templates())
 
     def get_template(self, template_id: str) -> dict[str, Any]:
-        template = self._template(template_id).definition
-        return {
-            "ok": True,
-            **_template_summary(template),
-            "definition": template.model_dump(mode="json", by_alias=True, exclude_none=True),
-        }
+        return template_detail(self._template(template_id).definition)
 
     def propose_template(
         self,

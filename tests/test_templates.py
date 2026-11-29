@@ -286,6 +286,32 @@ def test_cli(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "template-unverified" not in capsys.readouterr().out
 
 
+def test_cli_works_outside_a_project_on_the_bundled_templates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`template list/show/verify` with no puffin.yaml in the current folder use Puffin's bundled
+    templates: Eli verifies the USB-C template from the repository root. The bundled folder is
+    a scratch copy here, so no real template is touched."""
+    import puffin.templates.loader as loader
+
+    bundled = tmp_path / "bundled"
+    shutil.copytree(FIXTURE, bundled)
+    monkeypatch.setattr(loader, "bundled_templates_dir", lambda: bundled)
+    elsewhere = tmp_path / "repo-root"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert main(["template", "list"]) == 0
+    assert "test/usb-like v1  UNVERIFIED" in capsys.readouterr().out
+    assert main(["template", "show", TID]) == 0
+    assert "status: unverified" in capsys.readouterr().out
+    assert main(["template", "verify", TID, "--reviewer", "Eli"]) == 0
+    assert "verified by Eli" in capsys.readouterr().out
+    assert "status: verified" in (bundled / TID / "template.yaml").read_text()
+    # an explicit --path that isn't a project is still an error
+    assert main(["template", "list", "--path", str(elsewhere)]) == 2
+    assert "puffin.yaml" in capsys.readouterr().err
+
+
 # --- the bundled USB-C template (under review) ----------------------------------------------
 USB = "puffin/usb-c-sink-usb2"
 USB_BIND = {"DP": "U1.GPIO20", "DM": "U1.GPIO19", "VBUS": "VBUS", "GND": "GND", "VDD": "+3V3"}

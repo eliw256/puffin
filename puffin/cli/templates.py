@@ -10,7 +10,7 @@ from typing import Any
 
 from puffin.cli.edit import _print_issues
 from puffin.core import Project
-from puffin.mcp.service import PuffinService, ToolError
+from puffin.mcp.service import PuffinService, ToolError, list_templates, template_detail
 from puffin.templates.loader import TemplateLibrary, TemplateLoadError
 from puffin.templates.review import VerifyRefused, verify_template
 
@@ -25,8 +25,16 @@ def _pairs(items: list[str], what: str) -> dict[str, str]:
     return result
 
 
-def cmd_list(project: Project, args: argparse.Namespace) -> int:
-    data = PuffinService(project.path).list_templates()["templates"]
+def _library(project: Project | None) -> TemplateLibrary:
+    """The project's templates (then the bundled ones), or only the bundled ones when the
+    command runs outside a project."""
+    if project is None:
+        return TemplateLibrary()
+    return TemplateLibrary.for_project(project.path.parent)
+
+
+def cmd_list(project: Project | None, args: argparse.Namespace) -> int:
+    data = list_templates(_library(project))["templates"]
     if args.json:
         print(json.dumps(data, indent=2))
         return 0
@@ -42,12 +50,16 @@ def cmd_list(project: Project, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_show(project: Project, args: argparse.Namespace) -> int:
+def cmd_show(project: Project | None, args: argparse.Namespace) -> int:
     try:
-        data = PuffinService(project.path).get_template(args.template)
-    except ToolError as exc:
-        print(f"puffin template: {exc.issue}", file=sys.stderr)
+        loaded = _library(project).get(args.template)
+    except TemplateLoadError as exc:
+        print(f"puffin template: {exc}", file=sys.stderr)
         return 2
+    if loaded is None:
+        print(f"puffin template: no template '{args.template}'", file=sys.stderr)
+        return 2
+    data = template_detail(loaded.definition)
     if args.json:
         print(json.dumps(data, indent=2))
         return 0
@@ -74,10 +86,9 @@ def cmd_show(project: Project, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_verify(project: Project, args: argparse.Namespace) -> int:
-    library = TemplateLibrary.for_project(project.path.parent)
+def cmd_verify(project: Project | None, args: argparse.Namespace) -> int:
     try:
-        loaded = library.get(args.template)
+        loaded = _library(project).get(args.template)
     except TemplateLoadError as exc:
         print(f"puffin template: {exc}", file=sys.stderr)
         return 2
@@ -189,20 +200,26 @@ def _write_preview(service: PuffinService, proposal: dict[str, Any], target: str
     print(f"preview: {out} ({out.with_suffix('.svg').name} beside it)")
 
 
+PATH_HELP = (
+    "puffin.yaml or its directory (default: the current folder; outside a project, Puffin's "
+    "bundled templates)"
+)
+
+
 def add_parser(commands: Any) -> None:
     template = commands.add_parser("template", help="list, inspect, verify and place templates")
     actions = template.add_subparsers(dest="action", required=True)
 
     listing = actions.add_parser("list", help="templates with their review status")
-    listing.add_argument("--path", default=".", help="puffin.yaml or its directory")
+    listing.add_argument("--path", help=PATH_HELP)
     listing.add_argument("--json", action="store_true")
-    listing.set_defaults(func=cmd_list)
+    listing.set_defaults(func=cmd_list, project_optional=True)
 
     show = actions.add_parser("show", help="a template's ports, values and citations")
     show.add_argument("template", help="template id, e.g. puffin/usb-c-sink-usb2")
-    show.add_argument("--path", default=".", help="puffin.yaml or its directory")
+    show.add_argument("--path", help=PATH_HELP)
     show.add_argument("--json", action="store_true")
-    show.set_defaults(func=cmd_show)
+    show.set_defaults(func=cmd_show, project_optional=True)
 
     verify = actions.add_parser(
         "verify", help="sign off a template's current content (engineers only; no MCP tool)"
@@ -210,8 +227,8 @@ def add_parser(commands: Any) -> None:
     verify.add_argument("template")
     verify.add_argument("--reviewer", required=True, help="your name, recorded in the template")
     verify.add_argument("--notes", help="what you checked")
-    verify.add_argument("--path", default=".", help="puffin.yaml or its directory")
-    verify.set_defaults(func=cmd_verify)
+    verify.add_argument("--path", help=PATH_HELP)
+    verify.set_defaults(func=cmd_verify, project_optional=True)
 
     add = actions.add_parser("add", help="place a template as one proposal")
     add.add_argument("template")
