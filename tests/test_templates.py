@@ -400,24 +400,3 @@ def test_usb_vbus_esd_is_a_chosen_part_that_meets_vsafe5v(example_path: Path) ->
     assert not any(code.startswith("part-unchosen") for code, _ in found)
     assert not any(where.startswith("components.D1") for _, where in found)
     assert ("rating-margin", "components.U4.VBUS") in found
-
-
-def test_usb_vbus_protection_options(example_path: Path) -> None:
-    project = Project.load(example_path)
-    loaded = TemplateLibrary().get(USB)
-    assert loaded is not None
-    kw: dict[str, Any] = {"board": "main", "instance": "USB", "bindings": USB_BIND}
-    surge = instantiate(loaded.definition, project.model, project.library, **kw,
-                        params={"vbus_protection": "tvs0500"})  # fmt: skip
-    d1 = next(c for c in surge.components if c.ref == "D1")
-    assert (d1.local, d1.part, d1.footprint) == ("D_VBUS_SURGE", "ti/tvs0500-drv", None)
-    assert "D1.IN" in surge.nets["VBUS"] and "D1.GND" in surge.nets["GND"]
-    assert "D_VBUS" not in {c.local for c in surge.components}
-    result = project.batch(surge.ops)
-    assert result.ok, result.errors
-    found = {(w.code, w.where) for w in result.warnings}
-    # stand-off 5 V below vSafe5V max 5.5 V, breakdown 7.5 V min: a margin, not an error
-    assert ("rating-margin", "components.D1.IN") in found
-    with pytest.raises(TemplateError):
-        instantiate(loaded.definition, project.model, project.library, **kw,
-                    params={"vbus_protection": "smbj5"})  # fmt: skip

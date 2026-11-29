@@ -26,8 +26,6 @@
 #     supplied by Eli as docs/slvaf82b.pdf (2026-11-27). Extract in docs/ti-usb-esd.md.
 #   - TI ESD441 datasheet SLVSH26C Rev. C (August 2026), supplied by Eli as docs/esd441.pdf
 #     (2026-11-27). Extract in docs/ti-esd441.md.
-#   - TI TVS0500 datasheet SLVSED2C Rev. C (November 2019), downloaded from ti.com with Eli's
-#     approval as docs/tvs0500.pdf (2026-11-27). Extract in docs/ti-tvs0500.md.
 id: puffin/usb-c-sink-usb2
 version: 1
 title: USB-C sink, USB 2.0 data
@@ -114,11 +112,6 @@ citations:
     location: "Section 7.3 System Level Designs, Figure 7-2, p. 15"
     url: "https://www.ti.com/lit/an/slvaf82b/slvaf82b.pdf"
     note: "one diode per line between connector and controller, as close to the connector as design rules allow; ESD441 shown on CC1, CC2 and VBUS"
-  ti-usb-pd-surge:
-    document: "TI SLVAF82B Rev. B, ESD and Surge Protection for USB Interfaces (January 2024)"
-    location: "Section 8.2 VBUS Protection, Table 8-1 USB-PD VBUS Surge Protection Recommendations, p. 16"
-    url: "https://www.ti.com/lit/an/slvaf82b/slvaf82b.pdf"
-    note: "5 V USB-PD level: TVS0500, 9 V surge clamping, DRV 2 x 2 mm. The table sits in the USB-PD surge section (Section 8), not in the Type-C ESD recommendations (Section 7)"
   esd441-ds:
     document: "TI ESD441 datasheet SLVSH26C, Rev. C (August 2026)"
     location: "Table 4-1 Pin Functions, p. 3; Section 5.6 Electrical Characteristics, p. 6"
@@ -130,13 +123,8 @@ citations:
     note: "pad sizes and positions match TI's example board layout; corner radius 0.075 mm in KiCad against 0.05 mm in TI's drawing, accepted by Eli (REVIEW.md item 5, 2026-11-27). Checked by reading the .kicad_mod, 2026-11-27"
   vbus-choice-2026-11-27:
     document: "VBUS protection choice by Eli, 2026-11-27"
-    location: "TI ESD441, DPY package (ESD441DPYR); TVS0500 as the surge option"
-    note: "engineering decision, replacing the generic VBUS TVS of review item 4"
-  tvs0500-ds:
-    document: "TI TVS0500 datasheet SLVSED2C, Rev. C (November 2019)"
-    location: "Section 6 Pin Functions, p. 4; Sections 7.1 and 7.4, p. 5; Section 7.6, p. 6; Section 8.5.3, p. 10; Section 10, p. 12"
-    url: "https://www.ti.com/lit/ds/symlink/tvs0500.pdf"
-    note: "IN on 4-6, GND on 1-3 and the pad; VRWM 5 V and input range 0-5 V (below vSafe5V max 5.5 V); VBR 7.5 V min; 9.2 V typ at 43 A 8/20 us; slew rate below 2.5 V/us recommended; no matching stock KiCad footprint"
+    location: "TI ESD441, DPY package (ESD441DPYR)"
+    note: "engineering decision, replacing the generic VBUS TVS of review item 4. The TVS0500 surge option was dropped on 2026-11-28 (5 V stand-off below vSafe5V max, slew-rate limit, no footprint)"
   receptacle-footprint:
     document: "KiCad 9.0.0 footprint library, Connector_USB.pretty"
     location: "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal: pad names A1, A4-A9, A12, B1, B4-B9, B12, S1 x4"
@@ -168,19 +156,6 @@ parameters:
     allowed: [X5R, X7R]
     cite: [review-2026-11-27]
     option_cite: {X5R: [review-2026-11-27], X7R: [review-2026-11-27]}
-  vbus_protection:
-    type: choice
-    default: esd441
-    allowed: [esd441, tvs0500]
-    cite: [vbus-choice-2026-11-27]
-    option_cite:
-      esd441: [vbus-choice-2026-11-27, ti-usb-requirements, ti-usb-typec-table, esd441-ds]
-      tvs0500: [vbus-choice-2026-11-27, ti-usb-pd-surge, tvs0500-ds]
-    description: >-
-      VBUS protection: esd441 is an ESD diode (IEC 61000-4-2, TI Table 7-1); tvs0500 is a
-      flat-clamp surge device, from TI's USB-PD surge table (Table 8-1, Section 8), for boards
-      that need surge protection on VBUS. Its stand-off (5 V) is below vSafe5V max (5.5 V), so it
-      reports rating-margin, and it has no stock footprint.
   series_r:
     type: resistance
     default: 22
@@ -275,22 +250,11 @@ components:
     part: ti/esd441-dpy
     value: ESD441DPYR
     footprint: "Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm"
-    when: {param: vbus_protection, in: [esd441]}
     cite: [esd441-ds, esd441-footprint, ti-usb-requirements, ti-usb-typec-table, ti-usb-typec-figure,
            esp-power, pd-vsafe5v, review-2026-11-27, vbus-choice-2026-11-27]
     role: >-
       dedicated VBUS ESD diode, IO on VBUS and GND on ground, close to the receptacle (TI
       Figure 7-2). Stand-off 5.5 V meets vSafe5V max (5.5 V); breakdown 6 V minimum.
-  D_VBUS_SURGE:
-    part: ti/tvs0500-drv
-    value: TVS0500
-    when: {param: vbus_protection, in: [tvs0500]}
-    cite: [ti-usb-pd-surge, tvs0500-ds, vbus-choice-2026-11-27]
-    role: >-
-      VBUS surge protection (TI Table 8-1, 5 V USB-PD row), IN on VBUS and GND on ground, close to
-      the receptacle (datasheet Section 11.1). Stand-off 5 V, below vSafe5V max; TI recommends an
-      input within 0 to 5 V and a slew rate below 2.5 V/us. No stock KiCad footprint matches the
-      DRV0006A land pattern.
   R_PU:
     part: generic/resistor
     dnp: true
@@ -301,7 +265,7 @@ components:
 nets:
   # Connections to the USBLC6-2SC6 follow ST's Figure 13 (usblc6-app, Rev 7): I/O1 on D+, I/O2
   # on D-, VBUS on the bus VBUS line, GND on ground.
-  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1, D_VBUS.IO, D_VBUS_SURGE.IN]
+  VBUS: [J.VBUS, U_ESD.VBUS, C_VBUS.1, D_VBUS.IO]
   GND:
     - J.GND
     - R_CC1.2
@@ -311,7 +275,6 @@ nets:
     - C_DM.2
     - C_VBUS.2
     - D_VBUS.GND
-    - D_VBUS_SURGE.GND
     - J.SHIELD  # shell to ground: typec-shield
   CC1: [J.CC1, R_CC1.1]
   CC2: [J.CC2, R_CC2.1]
