@@ -617,3 +617,96 @@ Notes for the reviewer and Eli:
 - Approve or decline proposed instructions 1–4, and answer D1–D6 and the protocol-changes item, in
   docs/REVIEW.md.
 - Push this report so PR #6 includes it?
+
+---
+
+# Run 6 report, 2026-11-29: the approved run-4 instructions
+
+Scope, from Eli in chat: read CLAUDE.md and the newest REVIEW.md section ("Review of run 4", at
+the bottom); act on its approved instructions; append this report; stop.
+
+That section now has an "Instructions" status line: interim approval, quoting Eli's chat message
+of 2026-11-29, "Approve all recommendations. date-slug OK for D1." It covers instructions 1–4 and
+every recommendation under "Decisions for Eli", and each decision has an answer. I did
+instructions 1–4.
+
+Commits are on `m5-authoring`, local and not pushed; the scope didn't say to push. PR #6 doesn't
+have them yet. I changed no GitHub settings.
+
+## Commits
+
+| Item | Commit | Summary |
+|---|---|---|
+| 1 | `d1de67f` | docs/REVIEW.md committed exactly as the reviewer wrote it. |
+| 2 | `6f92079` | PROTOCOL.md v0.2: run 4's changes 1–5, plus a changelog. |
+| 4 | `cfbb500` | docs/GITHUB_GATE.md: the interim PR-approval gate (G3). |
+| 3 | `98ce956` | Library stages 1–2: `puffin library index/search/show/new`, MCP `library_search`/`library_get`. |
+| docs | `9e8ac5c` | CLAUDE.md, the design note and BACKLOG updated to match. |
+
+## Tests
+
+- **Full suite:** 625 passed, 2 skipped, the same two pre-existing skips. That's up from 617,
+  with new tests for the Library and the MCP tools.
+- **Checks:** ruff check, ruff format and mypy are clean.
+
+## Item by item
+
+1. **REVIEW.md** is committed unchanged.
+2. **PROTOCOL.md v0.2:**
+   - **§8:** the interim gate is a GitHub PR approval from Eli's account. A reviewer's quotation is
+     not an approval record: it authorizes a run's written scope, and never a gated step.
+   - **§4:** connectivity is shared between `puffin.yaml` and the schematic. Import and verified
+     write-back reconcile them, and `state.json` records where they last agreed.
+   - **§7:** the signature scope is D5 (c).
+   - **§6 and §12:** the newest section goes at the bottom of both channel files.
+   - **§5:** `TPL-`/`PRT-` IDs are references, not file names.
+   - **One judgment call:** under v0.2's own rules, protocol changes are gated and a quotation
+     can't approve a gated step. So the changelog says v0.2 takes effect when Eli approves the PR
+     that carries it, rather than calling it already approved. Eli may want that differently.
+3. **The Library** (`puffin/evidence`), with D1's `PREFIX-YYYY-MM-DD-slug` IDs and D2's
+   `library/` at the root.
+   - **The index** is rebuilt from the files on every call, so it can't go stale. On this
+     repository it holds 59 items: BRD 1, DEC 9, PRT 11, REV 3, RUN 5, SRC 29, TPL 1.
+   - **Derived IDs** map existing artifacts without rewriting them. For example:
+     - `TPL-puffin/usb-c-sink-usb2`;
+     - `SRC-puffin/usb-c-sink-usb2#pd-vsafe5v` for a citation, marked read or TODO(verify);
+     - `SRC-puffin/usb-c-sink-usb2/ti-esd441` for an extract;
+     - `PRT-ti/esd441-dpy`;
+     - `DEC-11.4` and `DEC-m1-header-format`;
+     - `RUN-2026-11-27-run-2-report-evening` and `REV-2026-11-29-…`.
+
+     Files with front matter carry their own ID (`BRD-2026-11-28`). Duplicate IDs are refused.
+   - **Search:** an exact ID first, then BM25 over title and body, with snippets, and no new
+     dependency. "USB-C VBUS diode" ranks the USB-C template and its TI and ESD sources first.
+   - **New items:** `puffin library new SRC|TST|BRD` writes `library/<folder>/<ID>.md` with
+     front matter; source extracts start as TODO(verify). Decisions, reviews and run reports
+     aren't created here, because they have their homes (and DECISIONS.md is Eli's).
+   - **CLI and MCP:** `puffin library index|search|show|new` needs no project. `index --write`
+     writes the derived `library/index.jsonl`, which is gitignored. The MCP tools are
+     `library_search` and `library_get`, with new error codes `invalid-argument` and
+     `invalid-library`.
+   - No channel or gate work, as instructed.
+4. **docs/GITHUB_GATE.md** covers: what a gated PR looks like; the builder's limits (opens it,
+   never approves, merges, dismisses reviews or changes settings); what Eli does; the settings
+   only Eli makes; and the limits of G3. It states the D3 plan check as Eli's.
+
+## Findings
+
+- **The gate needs a separate builder identity.** This session's `gh` and `git push` run as Eli's
+  own account (eliw256). I checked that read-only with `gh api user`, and PR #6 was opened that
+  way. An agent holding Eli's token could approve or merge as Eli, so G3 isn't a gate until the
+  builder uses its own account or a limited token. GITHUB_GATE.md puts this first among Eli's
+  settings.
+- **The repository is public** (checked read-only, 2026-11-29). The private-repository plan
+  caveat in D3 may not apply; GITHUB_GATE.md asks Eli to confirm the rules take effect.
+- **CLAUDE.md said the newest REVIEW.md section is at the top;** it now says bottom, matching
+  v0.2.
+
+## Open questions for Eli
+
+- **Push these commits to PR #6?** Approving that PR is also how v0.2 takes effect, under its own
+  §8.
+- **The GitHub settings in docs/GITHUB_GATE.md** are yours to make: a builder identity, branch
+  protection or a ruleset, CODEOWNERS, and the `gated` label.
+- **The v0.2 changelog wording:** is "takes effect when Eli approves the PR" right, or do you
+  consider your quoted message enough for this version?
