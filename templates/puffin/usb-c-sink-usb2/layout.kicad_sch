@@ -1965,7 +1965,7 @@
 	)
 	(wire
 		(pts
-			(xy 50.8 45.72) (xy 68.58 45.72)
+			(xy 50.8 45.72) (xy 64.77 45.72)
 		)
 		(stroke
 			(width 0)
@@ -2055,7 +2055,7 @@
 	)
 	(wire
 		(pts
-			(xy 68.58 45.72) (xy 68.58 77.47)
+			(xy 64.77 45.72) (xy 64.77 77.47)
 		)
 		(stroke
 			(width 0)
@@ -2115,7 +2115,7 @@
 	)
 	(wire
 		(pts
-			(xy 68.58 85.09) (xy 68.58 87.63)
+			(xy 64.77 85.09) (xy 64.77 87.63)
 		)
 		(stroke
 			(width 0)
@@ -2394,7 +2394,7 @@
 		(uuid "eabd63c3-e98e-5ed3-b45b-02b58eac3db0")
 	)
 	(label "CC2"
-		(at 68.58 74.93 90)
+		(at 64.77 74.93 90)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -3526,7 +3526,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 68.58 87.63 0)
+		(at 64.77 87.63 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -3534,7 +3534,7 @@
 		(dnp no)
 		(uuid "d28b5757-4f7d-50bc-ab29-79cbfaa0099b")
 		(property "Reference" "#PWR10"
-			(at 68.58 87.63 0)
+			(at 64.77 87.63 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3543,7 +3543,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 68.58 92.71 0)
+			(at 64.77 92.71 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3551,7 +3551,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 68.58 87.63 0)
+			(at 64.77 87.63 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3560,7 +3560,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 68.58 87.63 0)
+			(at 64.77 87.63 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3569,7 +3569,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 68.58 87.63 0)
+			(at 64.77 87.63 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3784,7 +3784,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 68.58 81.28 0)
+		(at 64.77 81.28 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -3792,7 +3792,7 @@
 		(dnp no)
 		(uuid "f6f444ab-cd6d-59c4-b77a-2a688124c402")
 		(property "Reference" "R_CC2"
-			(at 72.39 80.01 0)
+			(at 68.58 80.01 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3801,7 +3801,7 @@
 			)
 		)
 		(property "Value" "5.1k"
-			(at 72.39 82.55 0)
+			(at 68.58 82.55 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3810,7 +3810,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 68.58 81.28 0)
+			(at 64.77 81.28 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3819,7 +3819,7 @@
 			)
 		)
 		(property "Datasheet" "~"
-			(at 68.58 81.28 0)
+			(at 64.77 81.28 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3828,7 +3828,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 68.58 81.28 0)
+			(at 64.77 81.28 0)
 			(effects
 				(font
 					(size 1.27 1.27)
