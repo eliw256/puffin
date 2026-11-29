@@ -625,7 +625,10 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   original file.
   - Errors, which block write-back: `overlap-symbols`, `overlap-text`, `text-on-body`, and
     `off-grid` (1.27 mm; raised from a warning at Eli's request on 2026-11-27).
-  - Warnings: `text-on-wire`, `wire-through-pin`, `power-orientation`,
+  - Warnings: `text-on-wire` (not for a label's text along a wire of its own net: one it is
+    attached to, joined at an end or a T, or one carrying the same name; refined 2026-11-28),
+    `label-on-crossing` (a label anchored where unconnected wires cross), `wire-through-pin`,
+    `power-orientation`,
     `pin-side` (input and output pins only), `decoupling-far` (capacitors on supply rails, more
     than 25.4 mm from another part's pin on that rail).
   - The text model is (0.95 n + 0.45) s by 1.45 s, checked against kicad-cli's SVG ink.

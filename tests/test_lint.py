@@ -92,6 +92,31 @@ def test_text_on_wire() -> None:
     assert codes(text) == {"text-on-wire"}
 
 
+def test_text_along_its_own_wire_is_fine() -> None:
+    """A label on the middle of its own wire, text running along it: normal KiCad style."""
+    text = with_items(wire("400.05", "50.8", "420.37", "50.8"), label("X", "403.86", "50.8"))
+    assert codes(text) == set()
+    # the same text over a different net's wire still warns
+    crossing = with_items(wire("400.05", "50.8", "420.37", "50.8"), label("X", "403.86", "50.8"),
+                          wire("405.13", "45.72", "405.13", "53.34"),
+                          label("Y", "405.13", "45.72", 90))  # fmt: skip
+    assert codes(crossing) == {"text-on-wire"}
+    # wires joined to the labelled one at a T are the same net too
+    tee = with_items(wire("400.05", "50.8", "420.37", "50.8"), label("X", "403.86", "50.8"),
+                     wire("405.13", "50.8", "405.13", "55.88"))  # fmt: skip
+    assert codes(tee) == set()
+
+
+def test_label_on_a_crossing() -> None:
+    """A label anchored where two unconnected wires cross touches both nets."""
+    text = with_items(wire("400.05", "50.8", "410.21", "50.8"),
+                      wire("405.13", "45.72", "405.13", "55.88"),
+                      label("X", "405.13", "50.8"))  # fmt: skip
+    found = [f for f in lint(text, ORIGINAL) if f.code == "label-on-crossing"]
+    assert [f.where for f in found] == ["label X"]
+    assert found[0].severity == "warning"
+
+
 def test_wire_through_pin() -> None:
     # U1.IO10's pin end is at (49.53, 100.33): a new wire across it
     text = with_items(wire("46.99", "100.33", "52.07", "100.33"))

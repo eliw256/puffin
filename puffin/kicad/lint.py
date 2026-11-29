@@ -3,7 +3,9 @@
 Geometric rules look at the drawn result: symbol bodies, text extents, wires and pin ends.
 Convention rules check how parts are drawn. Only items that are new (their uuid is not in the
 original file) are judged; existing items are only obstacles. Overlaps and off-grid items are
-errors (they block write-back); the other findings are warnings.
+errors (they block write-back); the other findings are warnings. A label's text lying along a
+wire of its own net (one it is attached to, or one carrying the same name) is not a
+text-on-wire finding: that is how KiCad draws labels.
 
 Text extents model KiCad's stroke font: a line of n characters at size s is (0.95 n + 0.45) s
 wide and 1.45 s tall (brackets and descenders included), measured against kicad-cli's SVG
@@ -30,6 +32,7 @@ LINT_CODES = {
     "overlap-text": "error",
     "text-on-body": "error",
     "text-on-wire": "warning",
+    "label-on-crossing": "warning",
     "wire-through-pin": "warning",
     "off-grid": "error",  # raised from warning at Eli's request, 2026-11-27
     "power-orientation": "warning",
@@ -304,6 +307,53 @@ def read_drawing(text: str, original_uuids: set[str]) -> Drawing:
     return drawing
 
 
+def _wire_names(
+    text: str, wires: list[Segment], original_uuids: set[str]
+) -> tuple[dict[str, set[str]], list[tuple[str, Point, int]]]:
+    """Wire uid -> the net names on its connected group of wires (labels and power symbols
+    anchored on any wire of the group, at an end or along it), and the new labels anchored on
+    more than one group: (name, point, how many groups)."""
+    sch = read_schematic(text)
+    parent: dict[Point, Point] = {}
+
+    def find(p: Point) -> Point:
+        parent.setdefault(p, p)
+        while parent[p] != p:
+            parent[p] = parent[parent[p]]
+            p = parent[p]
+        return p
+
+    for wire in wires:
+        parent[find(wire.a)] = find(wire.b)
+    ends = [w.a for w in wires] + [w.b for w in wires]
+    for wire in wires:  # T joins: an end lying along another wire
+        for p in ends:
+            if _strictly_inside(wire, p):
+                parent[find(p)] = find(wire.a)
+    marks = [(lb.name, lb.at) for lb in sch.labels]
+    crossings: list[tuple[str, Point, int]] = []
+    for lb in sch.labels:
+        if _uuid(lb.node) in original_uuids:
+            continue
+        groups = {find(w.a) for w in wires if lb.at in (w.a, w.b) or _strictly_inside(w, lb.at)}
+        if len(groups) > 1:
+            crossings.append((lb.name, lb.at, len(groups)))
+    ambiguous = {at for _, at, _ in crossings}
+    marks = [(name, at) for name, at in marks if at not in ambiguous]  # names neither group
+    for inst in sch.instances.values():
+        if inst.lib_id.startswith("power:"):
+            value = next((p.atoms()[1] for p in inst.node.children("property")
+                          if p.atoms()[:1] == ["Value"] and len(p.atoms()) > 1), None)  # fmt: skip
+            if value:
+                marks.append((value, inst.at))
+    names: dict[Point, set[str]] = {}
+    for name, at in marks:
+        for wire in wires:
+            if at in (wire.a, wire.b) or _strictly_inside(wire, at):
+                names.setdefault(find(wire.a), set()).add(name)
+    return {w.uid: names.get(find(w.a), set()) for w in wires}, crossings
+
+
 def uuids(text: str) -> set[str]:
     return set(re.findall(r'\(uuid "([^"]+)"\)', text))
 
@@ -319,6 +369,11 @@ def lint(
     """Findings for the items in `text` that `original` does not have."""
     drawing = read_drawing(text, uuids(original))
     found: list[Finding] = []
+    named, crossings = _wire_names(text, drawing.wires, uuids(original))
+    found += [Finding("label-on-crossing", f"label {name}",
+                      f"label {name} at ({at[0]}, {at[1]}) touches wires of {groups} unconnected "
+                      "groups; KiCad attaches it to one of them")
+              for name, at, groups in crossings]  # fmt: skip
     bodies = drawing.bodies
     for i, body in enumerate(bodies):
         for other in bodies[i + 1 :]:
@@ -348,7 +403,10 @@ def lint(
                         f"'{txt.text}' ({txt.owner}) is drawn over {solid.ref}",
                     )
                 )
+        own = txt.owner[len("label ") :] if txt.owner.startswith("label ") else None
         for wire in drawing.wires:
+            if own is not None and own in named.get(wire.uid, set()):
+                continue  # a label's text along its own net's wire is how KiCad draws labels
             if _segment_hits_box(wire, txt.box):
                 where = f"({wire.a[0]},{wire.a[1]})-({wire.b[0]},{wire.b[1]})"
                 found.append(
