@@ -46,7 +46,7 @@ library/
 
 ```yaml
 ---
-id: SRC-2026-0007            # type prefix + allocated number (see Decisions D1)
+id: SRC-2026-11-27-ti-esd441-datasheet   # PREFIX-YYYY-MM-DD-slug (decision D1)
 title: "TI ESD441 datasheet: points used"
 author: Claude Code          # person or agent
 date: 2026-11-27
@@ -56,10 +56,10 @@ status: read                 # read | TODO(verify)   (facts only)
 ---
 ```
 
-**ID allocation.** IDs are `PREFIX-NNNN`, numbered per prefix. To avoid two agents taking the
-same number, the next number is the highest in the index plus one, and `puffin library new`
-refuses if the file already exists. Merges that collide are caught by the index build, which
-refuses duplicate IDs. Templates and parts keep their ids: `TPL-puffin/usb-c-sink-usb2`,
+**ID allocation (decision D1, as built).** New items get `PREFIX-YYYY-MM-DD-slug`, from the
+date and the title. There's no counter to collide on parallel branches. `puffin library new`
+refuses an ID that already exists, and the index build refuses duplicate IDs, so a collision
+after a merge is caught. Templates and parts keep their ids: `TPL-puffin/usb-c-sink-usb2`,
 `PRT-ti/esd441-dpy` (PROTOCOL.md §5).
 
 **Mapping existing artifacts without rewriting them.** The indexer reads each kind where it is
@@ -72,8 +72,8 @@ and assigns a stable *derived* ID:
 | Template extract `docs/*.md` | `SRC-<template id>/<file stem>` | the text |
 | Part file | `PRT-<id>` | `sources:`, pin descriptions, `pin_ratings` with their `cites` |
 | DECISIONS.md | `DEC-<section>` per `##`/table row (e.g. `DEC-11.4`) | the entry text |
-| RUN_REPORT.md | `RUN-<date>-<n>` per `# ... report` heading | the section |
-| REVIEW.md | `REV-<date>-<n>` per `# Review ...` heading | the section |
+| RUN_REPORT.md | `RUN-<date>-<slug of the heading>` per `#` heading | the section |
+| REVIEW.md | `REV-<date>-<slug of the heading>` per `#` heading | the section |
 | Design board | its front-matter `id` | the outline |
 
 New items get real front matter; old ones keep derived IDs until someone chooses to give them
@@ -246,6 +246,17 @@ Stages 1–4 need no decisions about cryptography and are useful immediately. St
 D3–D5.
 
 ## Decisions for Eli
+
+**Answered 2026-11-29** (docs/REVIEW.md, "Review of run 4", interim, quoting Eli: "Approve all
+recommendations. date-slug OK for D1."):
+- D1: (b), `PREFIX-YYYY-MM-DD-slug`.
+- D2: (a), `library/` and `channel/` at the root.
+- D3: G3 now, G2 after the spike.
+- D4: (b).
+- D5: (c).
+- D6: (b).
+
+Stages 1 and 2 are built (`puffin/evidence`). The options below are kept as they were written.
 
 - **D1. ID format.** (a) `PREFIX-NNNN`, numbered per prefix; (b) `PREFIX-YYYY-MM-DD-slug`;
   (c) content-hash prefixes. *Recommendation: (a)* for short, citable IDs, with derived IDs for

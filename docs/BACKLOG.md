@@ -50,15 +50,16 @@ taken on, and mark it done here when it lands.
 
 ## Protocol
 - **Implement the kernel in stages**, per `docs/PROTOCOL_IMPLEMENTATION.md` §e:
-  1. Library index and search;
-  2. Library items with front matter;
+  1. ~~Library index and search~~ (done 2026-11-29);
+  2. ~~Library items with front matter~~ (done 2026-11-29);
   3. Channel;
   4. persistent proposals and the state machine;
   5. gate spike;
   6. gate;
   7. alerts.
 
-  It needs Eli's answers to the note's "Decisions for Eli" (D1–D6) first.
+  D1–D6 are answered (2026-11-29). The interim gate is GitHub PR approval
+  (docs/GITHUB_GATE.md); its settings are Eli's to make.
 
 ## Process
 - **After the M4 prototype is approved: watch one other engineer use it without explanation.**

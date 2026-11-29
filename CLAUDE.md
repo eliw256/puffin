@@ -10,7 +10,7 @@ work here. Where this page and the protocol differ, the protocol wins.
 3. [docs/DECISIONS.md](docs/DECISIONS.md): decisions already made. Don't reopen them.
 4. [docs/BACKLOG.md](docs/BACKLOG.md): known work, not scheduled.
 5. The latest [docs/REVIEW.md](docs/REVIEW.md) and [docs/RUN_REPORT.md](docs/RUN_REPORT.md):
-   the newest section of each is at the top of REVIEW.md and the bottom of RUN_REPORT.md.
+   the newest section of each is at the bottom (PROTOCOL.md §6).
 
 Milestone design notes (`docs/M*_*.md`) explain how each part was built; read the one for the
 area you touch.
@@ -20,7 +20,11 @@ area you touch.
 - **REVIEW.md** is the reviewer's file. It holds work orders and "Decisions for Eli".
 - **RUN_REPORT.md** is the builder's file. Append one report per run; never rewrite old ones.
 - **What you may act on:** only an item marked approved by Eli, either written by Eli or quoted
-  verbatim with its date and labeled interim (PROTOCOL.md §8).
+  verbatim with its date and labeled interim. A quotation authorizes a run's written scope; it
+  is not an approval record (PROTOCOL.md §8).
+  - **Gated steps need Eli's GitHub PR approval** (PROTOCOL.md §7, §8;
+    [docs/GITHUB_GATE.md](docs/GITHUB_GATE.md)). The builder opens the PR and never approves or
+    merges it.
   - An item under "Decisions for Eli" with no answer is not actionable. List it as still open.
   - A chat signal ("go ahead") is not an approval of anything gated.
 - **Self-contained writing:** never write "see above" or "the earlier follow-ups". If an
@@ -53,6 +57,10 @@ area you touch.
 - **Electrical claims:** cite the Library: document, section, table or page. If the source
   doesn't say, write "the docs don't say". Never fill a citation from memory; mark it
   `TODO(verify)` until it's read.
+- **Citing by ID:** find evidence with `uv run puffin library search "words"` and
+  `puffin library show ID` (MCP: `library_search`, `library_get`), and cite its ID, for example
+  `SRC-puffin/usb-c-sink-usb2#pd-vsafe5v` or `DEC-11.4`. New standalone items:
+  `puffin library new SRC|TST|BRD`, IDs `PREFIX-YYYY-MM-DD-slug`.
 - **Extracts:** paraphrased, with provenance, in the template's or part's `docs/` folder.
 - **Schematic edits:** kicad-cli connectivity verification, ERC before and after, and a rendered
   image.
