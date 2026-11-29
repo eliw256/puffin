@@ -1,0 +1,16 @@
+# Generic non-polarized capacitor. Pin numbers follow the KiCad 9.0.0 Device:C symbol.
+id: generic/capacitor
+kind: capacitor
+prefix: C
+symbol: "Device:C"
+adopt: ["Device:C", "Device:C_Small"]
+sources:
+  - "KiCad 9.0.0 symbol library, Device.kicad_sym: Device:C pins 1, 2 (passive)"
+parameters:
+  value: {unit: F, required: true, description: capacitance}
+  voltage: {unit: V, rating: true, description: rated voltage; absent on a declared rail warns}
+  dielectric: {allowed: [C0G, NP0, X5R, X7R, X7S, X6S, Y5V, film, tantalum, electrolytic]}
+  tolerance: {unit: "%"}
+pins:
+  "1": {numbers: [1], type: passive}
+  "2": {numbers: [2], type: passive}

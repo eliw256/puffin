@@ -7,8 +7,8 @@ ship an AI model. It gives whatever model you bring the project, the docs, and t
 judgment-heavy work, while deterministic code handles sync and every edit goes through the same
 validated API.
 
-Status: milestone M3 (core graph, validation, ESP-IDF pin headers, KiCad import, MCP server).
-The web UI comes in a later milestone.
+Status: milestone M4 (core graph, validation, ESP-IDF pin headers, KiCad import with write-back,
+MCP server, local web UI). The Tauri desktop shell comes next.
 
 ## Install
 
@@ -67,6 +67,20 @@ import that ran `kicad-cli`, `.puffin/state.json` records hashes of the schemati
 graph's managed connectivity, so `puffin check` can warn when either side has changed since. A `--netlist` import never updates it, since the file
 may not match the schematic.
 
+## Use it in the browser
+
+```bash
+uv run puffin ui examples/dual-esp32s3-robot
+```
+
+This opens a local UI (127.0.0.1 only, with a per-run access token in the URL).
+- **Pin map:** drawn from your KiCad symbol. Drag an assigned pin to another legal pin, review
+  the YAML, header and schematic diffs, and choose "Puffin only" or "Puffin + schematic"
+  (verified write-back) before applying.
+- **Block diagram and issues:** see the boards and buses, and jump from any issue to its pin.
+- **Live:** confirm or undo write-backs, import KiCad changes when the schematic drifts, and
+  undo the last change. Edits made in KiCad, an editor or by an AI over MCP show up live.
+
 ## Use it from an AI model (MCP)
 
 `puffin mcp` serves one project to your own model over MCP (stdio). With Claude Code:
@@ -105,4 +119,6 @@ See [docs/WRITEBACK.md](docs/WRITEBACK.md). See
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The built web UI also ships third-party code and fonts under their
+own licences (elkjs under EPL-2.0, Svelte under MIT, Inter and JetBrains Mono under the SIL Open
+Font License); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

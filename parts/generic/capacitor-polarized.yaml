@@ -1,0 +1,18 @@
+# Generic polarized capacitor. Pin numbers follow the KiCad 9.0.0 Device:C_Polarized symbol;
+# pin 1 is the positive terminal in that symbol's graphics. TODO(verify) against a datasheet
+# of the chosen capacitor when one is used.
+id: generic/capacitor-polarized
+kind: capacitor
+prefix: C
+symbol: "Device:C_Polarized"
+adopt: ["Device:C_Polarized", "Device:C_Polarized_Small"]
+sources:
+  - "KiCad 9.0.0 symbol library, Device.kicad_sym: Device:C_Polarized pins 1, 2 (passive)"
+parameters:
+  value: {unit: F, required: true, description: capacitance}
+  voltage: {unit: V, rating: true, description: rated voltage; absent on a declared rail warns}
+  dielectric: {allowed: [tantalum, electrolytic, polymer]}
+  tolerance: {unit: "%"}
+pins:
+  "1": {numbers: [1], type: passive}
+  "2": {numbers: [2], type: passive}

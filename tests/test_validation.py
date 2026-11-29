@@ -104,6 +104,60 @@ def move_firmware_to_b(data: Data) -> None:
     data["boards"]["a"] = {}
 
 
+def cap(value: str = "100n", voltage: str = "16V", **extra: Any) -> Mutator:
+    """A decoupling capacitor on VCC/GND (needs GND to exist: added here)."""
+
+    def mutate(data: Data) -> None:
+        data["components"]["C1"] = {
+            "part": "generic/capacitor",
+            "board": "a",
+            "value": value,
+            "params": {"voltage": voltage},
+            "footprint": "Capacitor_SMD:C_0402_1005Metric",
+            **extra,
+        }
+        data["nets"]["VCC"].append("C1.1")
+        data["nets"]["GND"] = ["U1.GND", "C1.2"]
+
+    return mutate
+
+
+def rail(max_v: float, nominal_v: float = 3.3, nets: list[str] | None = None) -> Mutator:
+    return lambda d: d.setdefault("rails", {}).__setitem__(
+        "3v3", {"nominal_v": nominal_v, "max_v": max_v, "nets": nets or []}
+    )
+
+
+def tvs(**extra: Any) -> Mutator:
+    """A generic TVS diode on GND; `value` is its part number."""
+
+    def mutate(data: Data) -> None:
+        data["components"]["D9"] = {
+            "part": "generic/diode",
+            "board": "a",
+            "params": {"kind": "tvs"},
+            "footprint": "Diode_SMD:D_SMA",
+            **extra,
+        }
+
+    return mutate
+
+
+def esd() -> Mutator:
+    """A USBLC6-2SC6 with its VBUS pin on net USBV (VRM 5.25 V, VBR 6 V min)."""
+
+    def mutate(data: Data) -> None:
+        data["components"]["U9"] = {"part": "st/usblc6-2sc6", "board": "a"}
+        data["nets"]["USBV"] = ["U9.VBUS"]
+        data["nets"]["GND"] = ["U1.GND", "U9.GND"]
+
+    return mutate
+
+
+def without(field: str) -> Mutator:
+    return lambda d: d["components"]["C1"].pop(field)
+
+
 # Each rule: (near-miss that must be fully clean, minimal change that must trigger the rule).
 CASES: dict[str, tuple[Mutator, Mutator]] = {
     "unknown-part": (add_imu("U4"), part_of("U2", "nope/none")),
@@ -163,6 +217,23 @@ CASES: dict[str, tuple[Mutator, Mutator]] = {
         lambda d: d["nets"]["VCC"].append("U1.GND"),
     ),
     "firmware-mcu-board": (move_firmware_to_b, lambda d: d["components"]["U1"].update(board="b")),
+    "param-missing": (
+        chain(cap(), without("value"), lambda d: d["components"]["C1"].update(dnp=True)),
+        chain(cap(), without("value")),
+    ),
+    "param-invalid": (cap("4.7u"), cap("4.7 furlongs")),
+    "footprint-missing": (cap(), chain(cap(), without("footprint"))),
+    "rating": (chain(cap(voltage="4V"), rail(3.6)), chain(cap(voltage="3.3V"), rail(3.6))),
+    "part-unchosen": (tvs(value="SMF5.0A"), tvs()),
+    "rating-unknown": (
+        chain(cap(), lambda d: d["components"]["C1"].pop("params")),
+        chain(cap(), lambda d: d["components"]["C1"].pop("params"), rail(3.6)),
+    ),
+    "rail-invalid": (rail(3.3), rail(3.0)),
+    "rating-margin": (
+        chain(esd(), rail(5.25, 5.0, ["USBV"])),
+        chain(esd(), rail(5.5, 5.0, ["USBV"])),
+    ),
     "unused-override": (
         chain(use("GPIO0"), override("U1.GPIO0", "strapping")),
         override("U1.GPIO4", "strapping"),

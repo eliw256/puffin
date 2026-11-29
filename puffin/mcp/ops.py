@@ -19,23 +19,32 @@ class _Op(BaseModel):
 
 
 class AddComponent(_Op):
-    """Add a component on a board."""
+    """Add a component on a board. Generic parts (generic/resistor, ...) take `value`,
+    `params`, `footprint` and `dnp` (do not populate)."""
 
     op: Literal["add_component"]
     ref: str
     part: str
     board: str
     variant: str | None = None
+    value: str | float | None = None
+    params: dict[str, str | float] | None = None
+    footprint: str | None = None
+    dnp: bool = False
 
 
 class SetComponent(_Op):
-    """Create a component, or set its part, board and variant in place (variant null removes)."""
+    """Create a component, or set all its fields in place (an omitted optional field is removed)."""
 
     op: Literal["set_component"]
     ref: str
     part: str
     board: str
     variant: str | None = None
+    value: str | float | None = None
+    params: dict[str, str | float] | None = None
+    footprint: str | None = None
+    dnp: bool = False
 
 
 class RemoveComponent(_Op):
@@ -139,6 +148,46 @@ class RemoveOverride(_Op):
     allow: str
 
 
+class SetRail(_Op):
+    """Declare a supply rail's voltages (nominal and max); `nets` lists nets on the rail that
+    no power pin marks. Voltage ratings are checked against max_v."""
+
+    op: Literal["set_rail"]
+    name: str
+    nominal_v: float
+    max_v: float
+    nets: list[str] | None = None
+
+
+class RemoveRail(_Op):
+    """Remove a rail declaration."""
+
+    op: Literal["remove_rail"]
+    name: str
+
+
+class AddInstance(_Op):
+    """Record a placed template. Normally produced by propose_template, together with the
+    components, nets and assignments it places; not something to write by hand."""
+
+    op: Literal["add_instance"]
+    name: str
+    template: str
+    version: int
+    content_sha256: str
+    review: str = "unverified"
+    params: dict[str, str | float | bool] | None = None
+    bindings: dict[str, str] | None = None
+    components: dict[str, str] | None = None
+
+
+class RemoveInstance(_Op):
+    """Remove a template instance record (its components stay until removed)."""
+
+    op: Literal["remove_instance"]
+    name: str
+
+
 EditOp = Annotated[
     AddComponent
     | SetComponent
@@ -153,11 +202,16 @@ EditOp = Annotated[
     | SetAssignmentPin
     | MovePin
     | AddOverride
-    | RemoveOverride,
+    | RemoveOverride
+    | SetRail
+    | RemoveRail
+    | AddInstance
+    | RemoveInstance,
     Field(discriminator="op"),
 ]
 
 MODELS: tuple[type[_Op], ...] = (
     AddComponent, SetComponent, RemoveComponent, Connect, Disconnect, SetNet, RenameNet,
     RemoveNet, AssignPin, UnassignPin, SetAssignmentPin, MovePin, AddOverride, RemoveOverride,
+    SetRail, RemoveRail, AddInstance, RemoveInstance,
 )  # fmt: skip

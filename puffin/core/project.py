@@ -225,6 +225,24 @@ class Project:
             self._dirty = True
         return EditResult(True, operation, not dry_run, errors, warnings, [self.path.name])
 
+    def inverse(self, ops: Sequence[Op | Mapping[str, Any]]) -> list[dict[str, Any]] | None:
+        """Operations that undo `ops` from the current document, or None if `ops` don't apply.
+
+        Each op's inverse is computed against the document as it is just before that op, so
+        lossy ops (set_net, remove_net, set_component, ...) restore their old values. Undo is a
+        normal proposal of these ops, never a raw file revert (docs/M4_UI.md §h).
+        """
+        document = copy.deepcopy(self._document)
+        per_op: list[list[dict[str, Any]]] = []
+        for raw in ops:
+            op = raw if isinstance(raw, Op) else Op.from_dict(raw)
+            try:
+                per_op.append(_inverse_of(_parse_model(document), op))
+                _apply(document, op)
+            except (_Rejected, ValidationError, KeyError, StopIteration):
+                return None
+        return [inverse for group in reversed(per_op) for inverse in group]
+
     @staticmethod
     def _rejected(operation: str, message: str, hint: str) -> EditResult:
         issue = Issue(Severity.ERROR, "edit-rejected", operation, message, hint)
@@ -304,6 +322,10 @@ def _references(model: ProjectModel, ref: str) -> list[Reference]:
     for name, board in model.boards.items():
         if board.firmware is not None and board.firmware.mcu == ref:
             found.append(Reference("firmware", f"boards.{name}.firmware.mcu", ref))
+    for name, instance in model.instances.items():
+        for local, placed in instance.components.items():
+            if placed == ref:
+                found.append(Reference("instance", f"instances.{name}.components.{local}", ref))
     return found
 
 
@@ -349,11 +371,69 @@ class Op:
             "move_pin": "{component}.{from_pin}->{to_pin}",
             "add_override": "{pin}",
             "remove_override": "{pin}",
+            "set_rail": "{name}",
+            "add_instance": "{name}",
+            "remove_instance": "{name}",
+            "remove_rail": "{name}",
         }.get(self.op, "")
         try:
             return f"{self.op}({subject.format(**a)})"
         except (KeyError, IndexError):
             return f"{self.op}(...)"
+
+
+def _inverse_of(model: ProjectModel, op: Op) -> list[dict[str, Any]]:
+    """The ops that undo one op, given the model just before it."""
+    a = op.args
+    match op.op:
+        case "add_component":
+            return [{"op": "remove_component", "ref": a["ref"]}]
+        case "remove_component" | "set_component":
+            old = model.components.get(a["ref"])
+            if old is None:
+                return [{"op": "remove_component", "ref": a["ref"]}]
+            return [{"op": "set_component" if op.op == "set_component" else "add_component",
+                     "ref": a["ref"], **old.model_dump(exclude_defaults=True),
+                     "variant": old.variant}]  # fmt: skip
+        case "add_instance":
+            return [{"op": "remove_instance", "name": a["name"]}]
+        case "remove_instance":
+            old_instance = model.instances[a["name"]]
+            return [{"op": "add_instance", "name": a["name"], **old_instance.model_dump()}]
+        case "set_rail" | "remove_rail":
+            rail = model.rails.get(a["name"])
+            if rail is None:
+                return [{"op": "remove_rail", "name": a["name"]}]
+            return [{"op": "set_rail", "name": a["name"], **rail.model_dump()}]
+        case "connect":
+            return [{"op": "disconnect", "net": a["net"], "endpoints": list(a["endpoints"])}]
+        case "disconnect":
+            return [{"op": "connect", "net": a["net"], "endpoints": list(a["endpoints"])}]
+        case "set_net" | "remove_net":
+            old_eps = model.nets.get(a["name"])
+            if old_eps is None:
+                return [{"op": "remove_net", "name": a["name"]}]
+            return [{"op": "set_net", "name": a["name"], "endpoints": list(old_eps)}]
+        case "rename_net":
+            return [{"op": "rename_net", "old": a["new"], "new": a["old"]}]
+        case "assign_pin":
+            return [{"op": "unassign_pin", "component": a["component"],
+                     "peripheral": a["peripheral"], "signal": a["signal"]}]  # fmt: skip
+        case "unassign_pin" | "set_assignment_pin":
+            old_pin = model.assignments[a["component"]][a["peripheral"]][a["signal"]]
+            return [{"op": "assign_pin" if op.op == "unassign_pin" else "set_assignment_pin",
+                     "component": a["component"], "peripheral": a["peripheral"],
+                     "signal": a["signal"], "pin": old_pin}]  # fmt: skip
+        case "move_pin":
+            return [{"op": "move_pin", "component": a["component"], "from_pin": a["to_pin"],
+                     "to_pin": a["from_pin"]}]  # fmt: skip
+        case "add_override":
+            return [{"op": "remove_override", "pin": a["pin"], "allow": a["allow"]}]
+        case "remove_override":
+            note = next(o.note for o in model.overrides
+                        if o.pin == a["pin"] and o.allow == a["allow"])  # fmt: skip
+            return [{"op": "add_override", "pin": a["pin"], "allow": a["allow"], "note": note}]
+    raise _Rejected(f"no inverse for operation '{op.op}'")
 
 
 def _apply(document: Any, op: Op) -> None:
@@ -367,33 +447,129 @@ def _apply(document: Any, op: Op) -> None:
     function(document, **op.args)
 
 
+_OPTIONAL_FIELDS = ("variant", "value", "params", "footprint", "dnp")
+
+
+def _component_fields(
+    variant: str | None,
+    value: Any,
+    params: Mapping[str, Any] | None,
+    footprint: str | None,
+    dnp: bool,
+) -> dict[str, Any]:
+    """The optional component fields worth writing (defaults are left out of the file)."""
+    fields: dict[str, Any] = {}
+    if variant is not None:
+        fields["variant"] = variant
+    if value is not None:
+        fields["value"] = value
+    if params:
+        fields["params"] = CommentedMap(sorted(params.items()))
+        fields["params"].fa.set_flow_style()
+    if footprint is not None:
+        fields["footprint"] = footprint
+    if dnp:
+        fields["dnp"] = True
+    return fields
+
+
 def _add_component(
-    document: Any, ref: str, part: str, board: str, variant: str | None = None
+    document: Any,
+    ref: str,
+    part: str,
+    board: str,
+    variant: str | None = None,
+    value: Any = None,
+    params: Mapping[str, Any] | None = None,
+    footprint: str | None = None,
+    dnp: bool = False,
 ) -> None:
     components = _section(document, "components", CommentedMap)
     if ref in components:
         raise _Rejected(f"component '{ref}' already exists", "choose another reference")
     entry = CommentedMap(part=part, board=board)
-    if variant is not None:
-        entry["variant"] = variant
+    entry.update(_component_fields(variant, value, params, footprint, dnp))
     yamlio.append_item(components, ref, entry)
 
 
 def _set_component(
-    document: Any, ref: str, part: str, board: str, variant: str | None = None
+    document: Any,
+    ref: str,
+    part: str,
+    board: str,
+    variant: str | None = None,
+    value: Any = None,
+    params: Mapping[str, Any] | None = None,
+    footprint: str | None = None,
+    dnp: bool = False,
 ) -> None:
-    """Create the component, or update part, board and variant in place."""
+    """Create the component, or set every field in place (an omitted optional field is removed)."""
     components = _section(document, "components", CommentedMap)
     entry = components.get(ref)
     if entry is None:
-        _add_component(document, ref, part, board, variant)
+        _add_component(document, ref, part, board, variant, value, params, footprint, dnp)
         return
     entry["part"] = part
     entry["board"] = board
-    if variant is not None:
-        entry["variant"] = variant
-    elif "variant" in entry:
-        yamlio.remove_item(entry, "variant")
+    fields = _component_fields(variant, value, params, footprint, dnp)
+    for name in _OPTIONAL_FIELDS:
+        if name in fields:
+            entry[name] = fields[name]
+        elif name in entry:
+            yamlio.remove_item(entry, name)
+
+
+def _set_rail(
+    document: Any, name: str, nominal_v: float, max_v: float, nets: list[str] | None = None
+) -> None:
+    """Declare a rail's voltages (and nets listed explicitly), creating or replacing it."""
+    rails = _section(document, "rails", CommentedMap)
+    entry = CommentedMap(nominal_v=nominal_v, max_v=max_v)
+    if nets:
+        entry["nets"] = yamlio.flow_seq(list(nets))
+    if name in rails:
+        rails[name] = entry
+    else:
+        yamlio.append_item(rails, name, entry)
+
+
+def _add_instance(
+    document: Any,
+    name: str,
+    template: str,
+    version: int,
+    content_sha256: str,
+    review: str = "unverified",
+    params: Mapping[str, Any] | None = None,
+    bindings: Mapping[str, str] | None = None,
+    components: Mapping[str, str] | None = None,
+) -> None:
+    """Record a placed template (its components and nets are added by other ops)."""
+    instances = _section(document, "instances", CommentedMap)
+    if name in instances:
+        raise _Rejected(f"instance '{name}' already exists", "choose another instance name")
+    entry = CommentedMap(template=template, version=version, content_sha256=content_sha256,
+                         review=review)  # fmt: skip
+    for key, value in (("params", params), ("bindings", bindings), ("components", components)):
+        if value:
+            block = CommentedMap(value)
+            block.fa.set_flow_style()
+            entry[key] = block
+    yamlio.append_item(instances, name, entry)
+
+
+def _remove_instance(document: Any, name: str) -> None:
+    instances = document.get("instances") or {}
+    if name not in instances:
+        raise _Rejected(f"instance '{name}' does not exist")
+    yamlio.remove_item(instances, name)
+
+
+def _remove_rail(document: Any, name: str) -> None:
+    rails = document.get("rails") or {}
+    if name not in rails:
+        raise _Rejected(f"rail '{name}' is not declared")
+    yamlio.remove_item(rails, name)
 
 
 def _remove_component(document: Any, ref: str) -> None:
@@ -568,18 +744,22 @@ def _remove_override(document: Any, pin: str, allow: str) -> None:
 
 OPERATIONS: dict[str, Callable[..., None]] = {
     "add_component": _add_component,
+    "add_instance": _add_instance,
     "add_override": _add_override,
     "assign_pin": _assign_pin,
     "connect": _connect,
     "disconnect": _disconnect,
     "move_pin": _move_pin,
     "remove_component": _remove_component,
+    "remove_instance": _remove_instance,
     "remove_net": _remove_net,
     "remove_override": _remove_override,
+    "remove_rail": _remove_rail,
     "rename_net": _rename_net,
     "set_assignment_pin": _set_assignment_pin,
     "set_component": _set_component,
     "set_net": _set_net,
+    "set_rail": _set_rail,
     "unassign_pin": _unassign_pin,
 }
 """Every operation `Project.batch` accepts, by name."""

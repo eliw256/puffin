@@ -17,18 +17,30 @@ from typing import Any
 
 from puffin.core import EditResult, Issue, Op, Project, ProjectLoadError, Severity, sort_issues
 from puffin.core.fsio import atomic_write
-from puffin.core.models import split_endpoint
+from puffin.core.models import ProjectModel, split_endpoint
 from puffin.core.scope import KICAD_OVERWRITE, schematics
-from puffin.core.views import board_view
+from puffin.core.views import board_view, bom
 from puffin.generators import check_generation, generate
 from puffin.generators.writer import apply_writes, plan_writes
 from puffin.kicad import NetlistError, checkpoint, read_netlist
+from puffin.kicad.additions import plan_additions
 from puffin.kicad.changes import build_changes
 from puffin.kicad.export import KiCadCliError, export_netlist
+from puffin.kicad.fields import plan_fields
+from puffin.kicad.mapping import map_pin
+from puffin.kicad.netlist import Node
+from puffin.kicad.schematic import SchematicError, read_schematic, symbol_graphics
 from puffin.kicad.state import drift_issues, record_sync, schematic_hash
 from puffin.kicad.writeback import WritebackPlan, lock_file, plan_writeback
 from puffin.library import PartDefinition, PartLoadError
+from puffin.mcp.blocks import block_view
 from puffin.mcp.docs import DocIndex, PathEscape, inside
+from puffin.mcp.symbols import generated_symbol
+from puffin.mcp.targets import issue_target
+from puffin.templates.checks import template_checker
+from puffin.templates.instantiate import TemplateError, instantiate
+from puffin.templates.loader import LoadedTemplate, TemplateLibrary, TemplateLoadError
+from puffin.templates.models import TemplateDefinition
 
 PUFFIN_API = 1
 HISTORY_PATH = Path(".puffin") / "history.jsonl"
@@ -36,6 +48,9 @@ MAX_PROPOSALS = 64
 
 MCP_CODES: dict[str, Severity] = {
     "internal-error": Severity.ERROR,
+    "invalid-argument": Severity.ERROR,
+    "invalid-library": Severity.ERROR,
+    "invalid-template": Severity.ERROR,
     "kicad-cli-failed": Severity.ERROR,
     "not-found": Severity.ERROR,
     "output-blocked": Severity.ERROR,
@@ -47,12 +62,100 @@ MCP_CODES: dict[str, Severity] = {
 }
 
 
+_FAMILY_PREFIXES = (("spi", "spi"), ("i2c", "i2c"), ("uart", "uart"), ("adc", "adc"),
+                    ("usb", "usb"), ("jtag", "usb"), ("gpio", "gpio"))  # fmt: skip
+
+
+def pin_family(
+    assignments: list[dict[str, str]],
+    rail: str | None,
+    is_power: bool,
+    *,
+    connected: bool,
+    is_mcu: bool,
+    functions: list[str],
+) -> str:
+    """What a pin does in this design, for colour coding.
+
+    - assigned: the first assignment's peripheral family;
+    - power/ground: from the pin's rail;
+    - connected, no assignment: a non-MCU part's pin takes its family from its own functions
+      (an IMU's `spi.sck` is SPI); an MCU pin is `connected` (on a net, no role assigned);
+    - otherwise `unused` (on no net).
+    """
+
+    def by_prefix(name: str) -> str | None:
+        return next((f for prefix, f in _FAMILY_PREFIXES if name.startswith(prefix)), None)
+
+    if assignments:
+        return by_prefix(assignments[0]["peripheral"]) or "gpio"
+    if rail == "gnd":
+        return "ground"
+    if rail or is_power:
+        return "power"
+    if not connected:
+        return "unused"
+    if not is_mcu:
+        for function in functions:
+            family = by_prefix(function)
+            if family:
+                return family
+    return "connected"
+
+
 class ToolError(Exception):
     """The request could not be carried out. Carries one structured issue."""
 
     def __init__(self, code: str, where: str, message: str, hint: str) -> None:
         super().__init__(message)
         self.issue = Issue(MCP_CODES[code], code, where, message, hint)
+
+
+def list_templates(library: TemplateLibrary) -> dict[str, Any]:
+    """Every template in `library` with its status; a broken one reports its load error."""
+    entries = []
+    for template_id in library.ids():
+        try:
+            loaded = library.get(template_id)
+        except TemplateLoadError as exc:
+            entries.append({"id": template_id, "error": str(exc)})
+            continue
+        assert loaded is not None
+        entries.append(_template_summary(loaded.definition))
+    return {"ok": True, "templates": entries}
+
+
+def template_detail(template: TemplateDefinition) -> dict[str, Any]:
+    return {
+        "ok": True,
+        **_template_summary(template),
+        "definition": template.model_dump(mode="json", by_alias=True, exclude_none=True),
+    }
+
+
+def _template_summary(template: TemplateDefinition) -> dict[str, Any]:
+    status, why = template.status()
+    return {
+        "id": template.id,
+        "version": template.version,
+        "title": template.title,
+        "summary": template.summary,
+        "status": status,
+        "status_reason": why,
+        "pending_citations": template.pending_citations,
+        "ports": {
+            name: port.model_dump(exclude_none=True) for name, port in template.ports.items()
+        },
+        "parameters": {
+            name: param.model_dump(exclude_none=True) for name, param in template.parameters.items()
+        },
+    }
+
+
+def _after_model(project: Project, ops: list[dict[str, Any]]) -> ProjectModel:
+    clone = Project(project.path, project.dumps(), project.library)
+    clone.batch(ops)
+    return clone.model
 
 
 def issues_json(issues: list[Issue]) -> list[dict[str, str]]:
@@ -99,7 +202,7 @@ class PuffinService:
         digest = sha256(source)
         if self._project is None or digest != self._loaded_sha:
             try:
-                self._project = Project(self.path, source, checkers=[check_generation])
+                self._project = Project(self.path, source, checkers=self._checkers())
             except ProjectLoadError as exc:
                 raise ToolError(
                     "project-unreadable", self.path.name, str(exc), "fix puffin.yaml"
@@ -203,6 +306,8 @@ class PuffinService:
                     "pin": name,
                     "numbers": pin.numbers,
                     "datasheet_name": pin.datasheet_name,
+                    "description": pin.description,
+                    "description_cite": part.description_cite(name),
                     "type": pin.type,
                     "rail": pin.rail,
                     "functions": pin.functions,
@@ -216,6 +321,14 @@ class PuffinService:
                         if o.pin == endpoint
                     ],
                     "issues": issues_json([i for i in issues if i.where in wheres]),
+                    "family": pin_family(
+                        assigned[name],
+                        pin.rail,
+                        pin.is_power,
+                        connected=endpoint in net_of,
+                        is_mcu=part.kind == "mcu",
+                        functions=pin.functions,
+                    ),
                 }
             )
         return {"ok": True, "component": component, "part": part.id, "variant": variant,
@@ -427,8 +540,12 @@ class PuffinService:
         canonical = json.dumps([kind, base, ops, extra], sort_keys=True)
         return "p_" + sha256(canonical.encode())[:12]
 
-    def propose_edit(self, ops: list[dict[str, Any]], writeback: bool = False) -> dict[str, Any]:
-        """Dry-run `ops`. With `writeback`, also plan and verify the schematic edit."""
+    def propose_edit(
+        self, ops: list[dict[str, Any]], writeback: bool = False, additions: str | None = None
+    ) -> dict[str, Any]:
+        """Dry-run `ops`. With `writeback`, also plan and verify the schematic edit: pin moves
+        by default, or, with `additions` (the note to write), new parts placed by the additions
+        writer."""
         project = self.project()
         base = sha256(project.dumps())
         preview = self._preview(project, ops)
@@ -438,6 +555,7 @@ class PuffinService:
         response: dict[str, Any] = {
             "ok": result.ok,
             "proposal_id": None,
+            "base_sha256": base,
             "summary": summary,
             "diff": preview["diff"],
             "introduced_errors": [] if result.ok else issues_json(result.errors),
@@ -446,7 +564,15 @@ class PuffinService:
         }
         overwrite = [w for w in warnings if w.code == KICAD_OVERWRITE]
         plans: list[WritebackPlan] = []
-        if result.ok and (writeback or overwrite):
+        if result.ok and writeback and additions is not None:
+            touched = sorted({b.kicad_schematic for name, b in preview["model"].boards.items()
+                              if b.kicad_schematic and any(
+                                  c.board == name and r not in project.model.components
+                                  for r, c in preview["model"].components.items())})  # fmt: skip
+            plans = [plan_additions(self.root, s, project.model, preview["model"],
+                                    project.library, note=additions,
+                                    templates=self._templates()) for s in touched]  # fmt: skip
+        elif result.ok and (writeback or overwrite):
             parsed = [Op.from_dict(op) for op in ops]
             plans = plan_writeback(
                 self.root, project.model, preview["model"], parsed, project.library,
@@ -476,7 +602,7 @@ class PuffinService:
                     "kicad-writeback",
                     f"kicad_schematic {plan.schematic}",
                     "applying also writes "
-                    + plan.schematic
+                    + ", ".join([plan.schematic, *sorted(plan.extra_files)])
                     + ": "
                     + "; ".join(plan.edits)
                     + " (verified with kicad-cli)",
@@ -512,7 +638,105 @@ class PuffinService:
                     f"{schematic}, then run `puffin import kicad`")  # fmt: skip
         return Issue(warning.severity, warning.code, warning.where, warning.message, hint)
 
-    def propose_import_kicad(self) -> dict[str, Any]:
+    def _checkers(self) -> list[Any]:
+        return [check_generation, template_checker(self.root)]
+
+    # --- templates ------------------------------------------------------------------------
+
+    def _templates(self) -> TemplateLibrary:
+        return TemplateLibrary.for_project(self.root)
+
+    def _template(self, template_id: str) -> LoadedTemplate:
+        try:
+            loaded = self._templates().get(template_id)
+        except TemplateLoadError as exc:
+            raise ToolError("invalid-template", template_id, str(exc),
+                            "fix the template file") from exc  # fmt: skip
+        if loaded is None:
+            raise ToolError("not-found", template_id, f"no template '{template_id}'",
+                            "call list_templates for the available ids")  # fmt: skip
+        return loaded
+
+    # --- the Library (PROTOCOL.md §5) ---------------------------------------------------
+
+    def _library_index(self) -> Any:
+        from puffin.cli.library import library_index
+        from puffin.evidence import IndexError_
+
+        try:
+            return library_index(self.root)
+        except IndexError_ as exc:
+            raise ToolError("invalid-library", "library", str(exc),
+                            "give one of the items a different ID") from exc  # fmt: skip
+
+    def library_search(self, query: str, limit: int = 10) -> dict[str, Any]:
+        """Library items matching an ID or words, best first, each with a snippet."""
+        if not query.strip():
+            raise ToolError(
+                "invalid-argument", "query", "the query is empty",
+                "pass an ID like DEC-11.4 or words like 'USB-C VBUS diode'",
+            )  # fmt: skip
+        limit = max(1, min(int(limit), 50))
+        hits = self._library_index().search(query, limit)
+        return {"ok": True, "query": query, "results": [h.to_dict() for h in hits]}
+
+    def library_get(self, item_id: str) -> dict[str, Any]:
+        """One Library item in full: where it lives, its source and status, and its text."""
+        item = self._library_index().get(item_id)
+        if item is None:
+            raise ToolError("not-found", item_id, f"no Library item {item_id}",
+                            "call library_search to find IDs")  # fmt: skip
+        return {"ok": True, **item.to_dict()}
+
+    def list_templates(self) -> dict[str, Any]:
+        return list_templates(self._templates())
+
+    def get_template(self, template_id: str) -> dict[str, Any]:
+        return template_detail(self._template(template_id).definition)
+
+    def propose_template(
+        self,
+        template: str,
+        board: str,
+        instance: str,
+        bindings: dict[str, str],
+        params: dict[str, Any] | None = None,
+        writeback: bool = False,
+    ) -> dict[str, Any]:
+        """Instantiate a template as one proposal. With `writeback`, the block is also written
+        into the board's schematic by the additions writer, verified by kicad-cli."""
+        project = self.project()
+        loaded = self._template(template)
+        refs: set[str] = set()
+        schematic = project.model.boards.get(board)
+        if schematic is not None and schematic.kicad_schematic:
+            path = self.root / schematic.kicad_schematic
+            try:
+                refs = set(read_schematic(path.read_text(encoding="utf-8")).instances)
+            except (OSError, SchematicError):
+                refs = set()
+        try:
+            placed = instantiate(loaded.definition, project.model, project.library, board=board,
+                                 instance=instance, bindings=bindings, params=params,
+                                 schematic_refs=refs)  # fmt: skip
+        except TemplateError as exc:
+            return {"ok": False, "proposal_id": None, "errors": issues_json(exc.issues),
+                    "warnings": []}  # fmt: skip
+        note = (f"Added by Puffin: {instance} ({template} v{loaded.definition.version}, "
+                f"{loaded.definition.status()[0]})")  # fmt: skip
+        response = self.propose_edit(placed.ops, writeback=writeback,
+                                     additions=note if writeback else None)  # fmt: skip
+        response["template"] = placed.to_dict()
+        response["bom"] = [
+            line for line in bom(_after_model(project, placed.ops), library=project.library)
+            if any(ref in line["refs"] for ref in (c.ref for c in placed.components))
+        ]  # fmt: skip
+        return response
+
+    def propose_import_kicad(self, adopt: bool | None = None) -> dict[str, Any]:
+        """Propose the KiCad import. `adopt` (default: settings.adopt_passives) adopts
+        unmanaged passives; their symbols get a hidden Puffin_Part field, written with the
+        import and verified by kicad-cli (the one sanctioned edit to existing symbols)."""
         project = self.project()
         names = schematics(project.model)
         if not names:
@@ -543,23 +767,44 @@ class PuffinService:
                     str(exc),
                     "install KiCad 8+ or set PUFFIN_KICAD_CLI to its kicad-cli",
                 ) from exc
-            change_sets.append(build_changes(project.model, project.library, netlist, name))
+            change_sets.append(
+                build_changes(project.model, project.library, netlist, name, adopt=adopt)
+            )
         ops = [op.to_dict() for changes in change_sets for op in changes.ops]
         import_errors = [issue for changes in change_sets for issue in changes.errors]
         preview = self._preview(project, ops, from_kicad=True)
         result = preview["result"]
         introduced = import_errors + ([] if result.ok else result.errors)
+        plans: list[WritebackPlan] = []
+        if not introduced:
+            for changes in change_sets:
+                if changes.adopted:
+                    plan = plan_fields(self.root, changes.schematic, changes.adopted,
+                                       after=(preview["model"], project.library))  # fmt: skip
+                    plans.append(plan)
+                    if not plan.available:
+                        introduced.append(Issue(
+                            MCP_CODES["writeback-unavailable"], "writeback-unavailable",
+                            changes.schematic, f"cannot mark adopted symbols: {plan.reason}",
+                            "fix that, or import without adopting passives",
+                        ))  # fmt: skip
         base = sha256(project.dumps())
         proposal_id = None
+        kind = "import+fields" if plans else "import"
         if not introduced:
-            proposal_id = self._proposal_id("import", base, ops, json.dumps(hashes, sort_keys=True))
+            extra = json.dumps({"sch": hashes, "fields": [p.original_sha256 for p in plans]},
+                               sort_keys=True)  # fmt: skip
+            proposal_id = self._proposal_id(kind, base, ops, extra)
             summary = [Op.from_dict(op).label for op in ops] or ["record KiCad sync (in sync)"]
-            self._register(Proposal(proposal_id, "import", ops, base, summary, hashes))
+            summary += [f"{p.schematic}: {edit}" for p in plans for edit in p.edits]
+            self._register(Proposal(proposal_id, kind, ops, base, summary, hashes, plans))
         return {
             "ok": not introduced,
             "proposal_id": proposal_id,
+            "base_sha256": base,
             "in_sync": not ops and not import_errors,
             "schematics": [changes.to_dict() for changes in change_sets],
+            "fields": [plan.to_dict() | {"edits": plan.edits} for plan in plans],
             "diff": preview["diff"],
             "introduced_errors": issues_json(introduced),
             "generated": preview["generated"],
@@ -596,10 +841,19 @@ class PuffinService:
                     "writeback-unavailable", proposal_id, f"{path.name} is open in KiCad",
                     "close it in KiCad, then propose again",
                 )  # fmt: skip
+            for rel, (before, _) in plan.extra_files.items():
+                target = self.root / rel
+                now = target.read_bytes() if target.is_file() else None
+                if now != before:
+                    raise ToolError(
+                        "stale-proposal", proposal_id, f"{rel} changed since this proposal",
+                        "propose again with writeback",
+                    )  # fmt: skip
+        undo = project.inverse(proposal.ops)
         if proposal.writeback:
             result = self._apply_with_writeback(project, proposal)
         else:
-            result = project.batch(proposal.ops, from_kicad=proposal.kind == "import")
+            result = project.batch(proposal.ops, from_kicad=proposal.kind.startswith("import"))
             if not result.ok:  # cannot happen for an unchanged file; kept as a guard
                 return {"ok": False, "applied": False, "errors": issues_json(result.errors)}
             if proposal.ops:
@@ -608,9 +862,10 @@ class PuffinService:
                 for name in proposal.schematic_hashes:
                     record_sync(self.root, name, project.model)
         self._loaded_sha = sha256(project.dumps())
-        self._append_history(proposal, self._loaded_sha)
+        self._append_history(proposal, self._loaded_sha, undo)
         changed = [self.path.name] if proposal.ops else []
         changed += [plan.schematic for plan in proposal.writeback]
+        changed += [rel for plan in proposal.writeback for rel in sorted(plan.extra_files)]
         return {
             "ok": True,
             "applied": True,
@@ -622,7 +877,8 @@ class PuffinService:
     def _apply_with_writeback(self, project: Project, proposal: Proposal) -> EditResult:
         """Schematic(s), puffin.yaml and state.json together, or none of them."""
         schematics_touched = [plan.schematic for plan in proposal.writeback]
-        targets = checkpoint.files_for(self.path.name, schematics_touched)
+        extras = [rel for plan in proposal.writeback for rel in sorted(plan.extra_files)]
+        targets = checkpoint.files_for(self.path.name, schematics_touched) + extras
         originals = {rel: (self.root / rel).read_bytes() if (self.root / rel).is_file() else None
                      for rel in targets}  # fmt: skip
         source_before = project.dumps()
@@ -630,11 +886,13 @@ class PuffinService:
         try:
             for plan in proposal.writeback:
                 atomic_write(self.root / plan.schematic, plan.modified)
-            result = project.batch(proposal.ops)
+                for rel, (_, content) in plan.extra_files.items():
+                    atomic_write(self.root / rel, content)
+            result = project.batch(proposal.ops, from_kicad=proposal.kind.startswith("import"))
             if not result.ok:
                 raise RuntimeError("the edit no longer validates")
             project.save()
-            for name in schematics_touched:
+            for name in sorted(set(schematics_touched) | set(proposal.schematic_hashes)):
                 record_sync(self.root, name, project.model)
             checkpoint.bump(self.root)
         except Exception:
@@ -643,13 +901,16 @@ class PuffinService:
                     (self.root / rel).unlink(missing_ok=True)
                 else:
                     atomic_write(self.root / rel, data)
-            self._project = Project(self.path, source_before, checkers=[check_generation])
+            self._project = Project(self.path, source_before, checkers=self._checkers())
             checkpoint.discard_if_unused(self.root)
             raise
         return result
 
-    def _append_history(self, proposal: Proposal, file_hash: str) -> None:
+    def _append_history(
+        self, proposal: Proposal, file_hash: str, undo: list[dict[str, Any]] | None
+    ) -> None:
         entry = {
+            "undo": undo,
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
             "tool": "apply_edit",
             "proposal_id": proposal.proposal_id,
@@ -662,6 +923,111 @@ class PuffinService:
         path.parent.mkdir(exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
+
+    # --- history and undo ---------------------------------------------------------------
+
+    def history(self, limit: int = 10) -> dict[str, Any]:
+        """The most recent applied proposals, newest first."""
+        path = self.root / HISTORY_PATH
+        entries: list[dict[str, Any]] = []
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    continue
+        recent = list(reversed(entries))[: max(1, limit)]
+        return {
+            "ok": True,
+            "entries": [
+                {"time": e.get("time"), "kind": e.get("kind"), "summary": e.get("summary", []),
+                 "proposal_id": e.get("proposal_id"), "can_undo": e.get("undo") is not None}
+                for e in recent
+            ],
+        }  # fmt: skip
+
+    def propose_undo(self, writeback: bool = False) -> dict[str, Any]:
+        """Propose the inverse of the most recent applied proposal, as a normal proposal."""
+        path = self.root / HISTORY_PATH
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        if not lines:
+            raise ToolError("not-found", "history", "nothing to undo", "apply an edit first")
+        entry = json.loads(lines[-1])
+        if entry.get("undo") is None:
+            raise ToolError(
+                "not-found", "history", "the last change was recorded before undo support",
+                "make the inverse change by hand",
+            )  # fmt: skip
+        result = self.propose_edit(entry["undo"], writeback=writeback)
+        result["undo_of"] = {"proposal_id": entry.get("proposal_id"),
+                             "summary": entry.get("summary", [])}  # fmt: skip
+        result["changed_since"] = sha256(self.project().dumps()) != entry.get("sha256")
+        return result
+
+    # --- views for the UI ---------------------------------------------------------------
+
+    def fingerprint(self) -> dict[str, Any]:
+        """Hashes of every file a proposal depends on; the UI compares them for staleness."""
+        project = self.project()
+        return {
+            "ok": True,
+            "project": sha256(project.dumps()),
+            "schematics": {
+                name: schematic_hash(self.root, name) for name in schematics(project.model)
+            },
+        }
+
+    def symbol_view(self, component: str) -> dict[str, Any]:
+        """The component as drawable primitives, from its KiCad symbol when the schematic has
+        it (the same geometry write-back uses), else a generated two-sided box."""
+        project, part = self._component(component)
+        board = project.model.boards.get(project.model.components[component].board)
+        schematic = board.kicad_schematic if board else None
+        view: dict[str, Any] | None = None
+        source = "generated"
+        if schematic and (self.root / schematic).is_file():
+            try:
+                sch = read_schematic((self.root / schematic).read_text(encoding="utf-8"))
+                if component in sch.instances:
+                    view = symbol_graphics(sch, component)
+                    source = "schematic"
+            except SchematicError:
+                view = None
+        if view is None:
+            view = generated_symbol(component, part)
+        pin_by_number = {}
+        for pin in view["pins"]:
+            name = map_pin(part, Node(component, pin["number"], pin["name"] or None, None))
+            if name:
+                pin_by_number[pin["number"]] = name
+        return {"ok": True, "component": component, "part": part.id, "source": source,
+                "symbol": view, "pin_by_number": pin_by_number}  # fmt: skip
+
+    def block_view(self) -> dict[str, Any]:
+        project = self.project()
+        return block_view(project.model, project.library)
+
+    def diagnostics(self) -> dict[str, Any]:
+        """check() plus, per issue, what it points at (pin, net, component, ...)."""
+        result = self.check()
+        model = self.project().model
+        result["targets"] = [issue_target(model, issue["where"]) for issue in result["issues"]]
+        return result
+
+    def writeback_status(self) -> dict[str, Any]:
+        pending = checkpoint.read(self.root)
+        return {"ok": True, "pending": pending.pending if pending else 0,
+                "files": sorted(pending.files) if pending else []}  # fmt: skip
+
+    def writeback_confirm(self) -> dict[str, Any]:
+        """The engineer accepts every pending write-back (never exposed over MCP)."""
+        return {"ok": True, "confirmed": checkpoint.confirm(self.root)}
+
+    def writeback_restore(self) -> dict[str, Any]:
+        """Undo every pending write-back (never exposed over MCP)."""
+        restored = checkpoint.restore(self.root)
+        self._project = None  # puffin.yaml may have changed underneath us
+        return {"ok": True, "restored": restored}
 
     # --- generate -----------------------------------------------------------------------
 

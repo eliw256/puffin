@@ -1,0 +1,56 @@
+# TI ESD441, one-channel unidirectional ESD diode, DPY package (DFN1006, 1.0 x 0.6 mm),
+# orderable as ESD441DPYR. Chosen by Eli on 2026-11-27 for VBUS protection.
+# Source: TI datasheet SLVSH26C (Rev. C, revised August 2026), supplied by Eli in
+# templates/puffin/usb-c-sink-usb2/docs/esd441.pdf; extract in docs/ti-esd441.md there.
+#   - Pins: Table 4-1 Pin Functions, p. 3 (Figure 4-2, DPY top view): 1 IO, 2 GND.
+#   - Ratings: Sections 5.1, 5.3 and 5.6, pp. 4 and 6; the DPY row is used where the packages
+#     differ (clamping).
+#   - Symbol: Puffin:TVS_Unidirectional_IO_GND (parts/symbols), because KiCad 9.0.0 has no
+#     ESD441 symbol and no generic unidirectional TVS symbol with IO/GND pins.
+#   - Footprint: KiCad 9.0.0 Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm. Its pads (0.3 x 0.5 mm
+#     at +/-0.35 mm) match TI's DPY0002A land pattern (pp. 17-18); its corner radius is 0.075 mm
+#     against TI's 0.05 mm, accepted by Eli (docs/REVIEW.md item 5, 2026-11-27).
+id: ti/esd441-dpy
+kind: protection
+prefix: D
+symbol: "Puffin:TVS_Unidirectional_IO_GND"
+docs:
+  datasheet: "TI ESD441 datasheet SLVSH26C, Rev. C (August 2026)"
+  source_url: "https://www.ti.com/lit/ds/symlink/esd441.pdf"
+sources:
+  - "TI ESD441 datasheet SLVSH26C Rev. C: Table 4-1 p. 3; Sections 5.1, 5.3, 5.4 p. 4; Section 5.6 p. 6; DPY0002A pp. 17-18"
+  - "KiCad 9.0.0 footprint Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm: pads 1 and 2, 0.3 x 0.5 mm"
+pin_description_cite:
+  document: "TI ESD441 datasheet SLVSH26C, Rev. C (August 2026)"
+  table: "Table 4-1 Pin Functions, p. 3"
+pins:
+  IO: {numbers: [1], type: passive, description: "ESD protected channel"}
+  GND: {numbers: [2], type: P, rail: gnd, description: "Ground. Connect to ground."}
+pin_ratings:
+  IO:
+    standoff_v: 5.5
+    breakdown_min_v: 6.0
+    clamp_v: 8.6
+    clamp_ipp_a: 6.0
+    clamp_waveform: "8/20 us"
+    ipp_a: 6.0
+    ppp_w: 45.0
+    iec_contact_kv: 30.0
+    iec_air_kv: 30.0
+    capacitance_pf: 1.0
+    leakage_max_na: 50.0
+    leakage_at_v: 5.5
+    cite: "SLVSH26C Rev. C, Section 5.6 Electrical Characteristics, p. 6: VRWM 5.5 V (max column); VBR 6 V min at 1 mA"
+    cites:
+      standoff_v: "Section 5.6 Electrical Characteristics, p. 6: VRWM 5.5 V, IIO < 100 nA (Rev. C lists it as a maximum)"
+      breakdown_min_v: "Section 5.6 Electrical Characteristics, p. 6: VBR 6 V min, 7 V typ, 8 V max at IIO = 1 mA, IO to GND"
+      clamp_v: "Section 5.6 Electrical Characteristics, p. 6: VCLAMP DPY package, IPP = 6 A, 8/20 us, IO to GND, 8.6 V typ"
+      clamp_ipp_a: "Section 5.6 Electrical Characteristics, p. 6: the VCLAMP test condition, IPP = 6 A"
+      clamp_waveform: "Section 5.6 Electrical Characteristics, p. 6, note 3: IEC 61000-4-5 8/20 us pulse"
+      ipp_a: "Section 5.1 Absolute Maximum Ratings, p. 4: IEC 61000-4-5 current (8/20 us) 6 A"
+      ppp_w: "Section 5.1 Absolute Maximum Ratings, p. 4: IEC 61000-4-5 power (8/20 us) 45 W"
+      iec_contact_kv: "Section 5.3 ESD Ratings - IEC Specification, p. 4: contact discharge +/-30000 V"
+      iec_air_kv: "Section 5.3 ESD Ratings - IEC Specification, p. 4: air-gap discharge +/-30000 V"
+      capacitance_pf: "Section 5.6 Electrical Characteristics, p. 6: CL 1 pF typ (VIO = 0 V, 1 MHz)"
+      leakage_max_na: "Section 5.6 Electrical Characteristics, p. 6: ILEAK 1 nA typ, 50 nA max at VIO = 5.5 V"
+      leakage_at_v: "Section 5.6 Electrical Characteristics, p. 6: ILEAK test condition VIO = 5.5 V"

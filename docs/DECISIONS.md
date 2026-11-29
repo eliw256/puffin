@@ -38,3 +38,36 @@ nominal voltage for a supply (`"3v3"`, `"1v8"`, `"5v"`). Rails are compared as p
 with no voltage arithmetic. A net holding power pins of two different rails fails validation
 with `supply-conflict`, so `puffin check`, every edit, and every import reject it. Power pins
 without a rail are not checked, which keeps parts without rail data usable.
+
+## Schematic authoring (2026-11-26)
+
+Puffin moves from syncing schematic content to **authoring** it (spec §2.7, §3, §5.3; milestone
+M5; design note `docs/M5_AUTHORING.md`). This supersedes the narrower scope of 11.4.
+
+- Puffin may add components (including passives), nets and labels to the graph and write them
+  into KiCad schematics.
+- Every schematic write is verified by `kicad-cli`: the exported netlist must equal the expected
+  connectivity, or nothing is written. The write-back safety rules apply unchanged: lock file,
+  checkpoint, and confirm by the engineer.
+- Puffin never rearranges existing hand-placed items (symbols, wires, labels, text) unless the
+  engineer asks for that specific change. Automatic and AI layout touches only items Puffin adds.
+- Reviewed subcircuits are **templates** with per-value citations and a review status bound to
+  their content hash. Unverified templates and non-template AI additions are always flagged.
+  Only the engineer marks a template verified.
+- PCB layout stays out of scope.
+- Milestones renumber: M5 is schematic authoring, hardware-in-the-loop becomes M6.
+
+### Resolutions of the M5 review (2026-11-26)
+
+- **Rails carry declared voltages** (`rails: {5v: {nominal_v: 5.0, max_v: 5.5}}`), never parsed
+  from the rail name. Only declared rails get capacitor rating checks.
+- **The one exception to "never touch hand-placed items":** adopting an existing passive writes a
+  hidden `Puffin_Part` field onto its symbol. Nothing visible changes, the review lists every
+  symbol touched, and kicad-cli verifies connectivity is unchanged.
+- **DNP** is a component field (`dnp: true`) written to KiCad's DNP attribute; used for parts a
+  guideline says to reserve.
+- Projects opt into passive adoption with `settings.adopt_passives: true`.
+- **Joining a free existing pin** (accepted by Eli, 2026-11-27): when a
+  template port binds to an existing unconnected pin, the additions writer adds a stub and label
+  at that pin and removes its no-connect marker. It's allowed only when nothing else touches the
+  pin end, it's listed in the review, and kicad-cli verifies the result.

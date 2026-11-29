@@ -6,14 +6,16 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from puffin import __version__
-from puffin.cli import edit, gen, importer
+from puffin.cli import edit, gen, importer, library, templates
 from puffin.core import Issue, Project, ProjectLoadError, Severity, sort_issues
-from puffin.core.views import board_view
+from puffin.core.views import board_view, bom
 from puffin.generators import check_generation
 from puffin.kicad.state import drift_issues
+from puffin.templates.checks import template_checker
 
 
 def _counts(issues: list[Issue]) -> tuple[int, int]:
@@ -78,11 +80,33 @@ def cmd_show(project: Project, args: argparse.Namespace) -> int:
         known = ", ".join(sorted(project.model.boards)) or "none"
         print(f"puffin: unknown board '{args.board}' (boards: {known})", file=sys.stderr)
         return 2
+    if args.bom:
+        lines = bom(project.model, args.board, project.library)
+        if args.json:
+            print(json.dumps(lines, indent=2))
+        for line in [] if args.json else lines:
+            extras = ", ".join(f"{k}={v}" for k, v in line["params"].items())
+            print(
+                f"{line['quantity']:>3}  {', '.join(line['refs']):<16} {line['part']:<28} "
+                f"{line['value'] if line['value'] is not None else '-':<10} "
+                f"{line['footprint'] or '(no footprint)'}"
+                + (f"  [{extras}]" if extras else "")
+                + ("  DNP" if line["dnp"] else "")
+                + "".join(f"  [{flag.upper()}]" for flag in line["flags"])
+            )
+        return 0
     data = board_view(project.model, args.board)
     if args.json:
         print(json.dumps(data, indent=2))
     else:
         _print_view(data)
+    return 0
+
+
+def cmd_ui(project: Project, args: argparse.Namespace) -> int:
+    from puffin.web.server import serve as serve_ui  # imported lazily: only the UI needs it
+
+    serve_ui(project.path, args.port, open_browser=not args.no_browser)
     return 0
 
 
@@ -107,11 +131,20 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("path", nargs="?", default=".", help="puffin.yaml or its directory")
     show.add_argument("--board", help="limit output to one board")
     show.add_argument("--json", action="store_true", help="machine-readable output")
+    show.add_argument("--bom", action="store_true", help="bill of materials from the graph")
     show.set_defaults(func=cmd_show)
 
     gen.add_parser(commands)
     importer.add_parser(commands)
     edit.add_parsers(commands)
+    templates.add_parser(commands)
+    library.add_parser(commands)
+
+    ui = commands.add_parser("ui", help="open the local web UI (binds 127.0.0.1 only)")
+    ui.add_argument("path", nargs="?", default=".", help="puffin.yaml or its directory")
+    ui.add_argument("--port", type=int, default=None, help="port on 127.0.0.1 (default: any free)")
+    ui.add_argument("--no-browser", action="store_true", help="print the URL, don't open it")
+    ui.set_defaults(func=cmd_ui)
 
     serve = commands.add_parser("mcp", help="serve the project to an AI model over MCP (stdio)")
     serve.add_argument("path", nargs="?", default=".", help="puffin.yaml or its directory")
@@ -121,8 +154,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "no_project", False):
+        no_project: int = args.func(None, args)
+        return no_project
+    if getattr(args, "project_optional", False) and args.path is None:
+        # template list/show/verify work outside a project, on Puffin's bundled templates
+        if not (Path.cwd() / "puffin.yaml").is_file():
+            result_: int = args.func(None, args)
+            return result_
+        args.path = "."
     try:
-        project = Project.load(args.path, checkers=[check_generation])
+        target = Path(args.path).resolve()
+        root = target if target.is_dir() else target.parent
+        project = Project.load(args.path, checkers=[check_generation, template_checker(root)])
     except ProjectLoadError as exc:
         print(f"puffin: {exc}", file=sys.stderr)
         return 2

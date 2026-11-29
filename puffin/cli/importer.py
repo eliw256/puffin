@@ -27,12 +27,21 @@ def render(changes: ChangeSet) -> str:
     if changes.unmanaged:
         counts = ", ".join(f"{part} x{n}" for part, n in changes.unmanaged.items())
         lines.append(f"  unmanaged (excluded): {counts}")
+    if changes.adoptable:
+        counts = ", ".join(f"{part} x{n}" for part, n in changes.adoptable.items())
+        lines.append(f"  adoptable passives: {counts} (use --adopt-passives to manage them)")
 
     def section(title: str, body: list[str]) -> None:
         if body:
             lines.append(title)
             lines.extend(f"  {line}" for line in body)
 
+    section(
+        "0. adopted passives (each symbol gets a hidden Puffin_Part field; no visible change)",
+        [f"{a.ref} {a.libpart} -> {a.part} on {a.board}, value {a.value or '-'}"
+         + (f", footprint {a.footprint}" if a.footprint else "")
+         for a in changes.adopted],
+    )  # fmt: skip
     section(
         "1. components",
         [f"+ {c.ref} {c.part} on {c.board}" + (f" [{c.variant}]" if c.variant else "")
@@ -97,7 +106,9 @@ def cmd_import_kicad(
     try:
         sources = _netlists(project, args)
         change_sets = [
-            build_changes(project.model, project.library, read_netlist(text), name)
+            build_changes(
+                project.model, project.library, read_netlist(text), name, adopt=args.adopt_passives
+            )
             for name, text in sources
         ]
     except (KiCadCliError, NetlistError) as exc:
@@ -169,6 +180,9 @@ def cmd_import_kicad(
             report("puffin import: cancelled, nothing applied")
             return 1
 
+    if any(changes.adopted for changes in change_sets):
+        return _apply_adoption(project, args, payload, report)
+
     result = project.batch(ops, from_kicad=True)
     if not result.ok:  # the project did not change since the preview, so this is a bug guard
         payload["ok"] = False
@@ -182,6 +196,43 @@ def cmd_import_kicad(
     return 0
 
 
+def _apply_adoption(
+    project: Project,
+    args: argparse.Namespace,
+    payload: dict[str, Any],
+    report: Callable[[str], None],
+) -> int:
+    """Adoption also writes the schematic (hidden Puffin_Part fields), so it goes through the
+    service: kicad-cli verification, the write-back checkpoint, and all-or-nothing apply."""
+    from puffin.mcp.service import PuffinService, ToolError
+
+    if args.netlist is not None:
+        report("puffin import: adopting passives writes the schematic; run without --netlist")
+        return 2
+    service = PuffinService(project.path)
+    try:
+        proposal = service.propose_import_kicad(adopt=True)
+        payload["fields"] = proposal["fields"]
+        if not proposal["ok"]:
+            payload["ok"] = False
+            payload["introduced_errors"] = proposal["introduced_errors"]
+            for issue in proposal["introduced_errors"]:
+                print(f"  {issue['where']}: {issue['message']}", file=sys.stderr)
+            report("puffin import: nothing applied")
+            return 1
+        service.apply_edit(proposal["proposal_id"])
+    except ToolError as exc:
+        report(f"puffin import: {exc}")
+        return 1
+    payload["applied"] = payload["state_updated"] = True
+    marked = sum(len(plan["edits"]) for plan in proposal["fields"])
+    report(
+        f"puffin import: applied to {project.path.name} and marked {marked} symbol(s) in the "
+        "schematic (verified by kicad-cli); review in KiCad, then `puffin writeback confirm`"
+    )
+    return 0
+
+
 def add_parser(commands: Any) -> None:
     importer = commands.add_parser("import", help="import changes from an EDA tool")
     tools = importer.add_subparsers(dest="tool", required=True)
@@ -191,4 +242,10 @@ def add_parser(commands: Any) -> None:
     kicad.add_argument("--dry-run", action="store_true", help="show the change set only")
     kicad.add_argument("--yes", action="store_true", help="apply without asking")
     kicad.add_argument("--json", action="store_true", help="machine-readable output")
+    kicad.add_argument(
+        "--adopt-passives",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="adopt unmanaged passives as components (default: settings.adopt_passives)",
+    )
     kicad.set_defaults(func=cmd_import_kicad)

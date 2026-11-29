@@ -8,7 +8,10 @@ requires-python = ">=3.12"
 dependencies = [
     "mcp>=2.3.0,<3",
     "pydantic>=2.7,<3",
+    "resvg-py==0.5.0",
     "ruamel.yaml>=0.18,<0.19",
+    "starlette>=1.10,<2",
+    "uvicorn>=0.54,<1",
 ]
 
 [project.scripts]
@@ -17,6 +20,7 @@ puffin = "puffin.cli.main:main"
 [dependency-groups]
 dev = [
     "mypy>=1.10",
+    "playwright==1.65.0",
     "pytest>=8",
     "ruff>=0.5",
 ]
@@ -30,6 +34,7 @@ packages = ["puffin"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "parts" = "puffin/_bundled_parts"
+"templates" = "puffin/_bundled_templates"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -44,7 +49,7 @@ select = ["E", "F", "I", "B", "UP", "RUF"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["puffin/core", "puffin/generators", "puffin/kicad", "puffin/mcp"]
+files = ["puffin/core", "puffin/generators", "puffin/kicad", "puffin/mcp", "puffin/web"]
 
 [[tool.mypy.overrides]]
 module = ["ruamel.*"]
