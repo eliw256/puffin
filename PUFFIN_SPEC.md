@@ -284,3 +284,111 @@ The first real project is a **dual-ESP32-S3 robot board** (two MCUs, so cross-bo
 3. **Firmware targets after ESP-IDF:** Zephyr devicetree overlay? Arduino? PlatformIO? (Each is just another generator.)
 4. **KiCad write-back (v1):** how much graph → schematic sync to support (net labels only vs. symbol/pin changes).
 5. **License:** open source (fits the free-library ethos) vs. source-available.
+
+---
+
+## 12. User journey and flows
+
+Source: Eli's design board BRD-2026-11-28 (`docs/design/2026-11-28-board.md` and its image),
+with the proposal states from PROTOCOL.md §7. Two corrections by the reviewer (docs/REVIEW.md,
+work order of 2026-11-28, item 5) are marked **[reviewer correction]**. Where the board marks a
+flow as WIP, it is listed as open (§12.5), not filled in. The status names and error codes below
+are the ones the code uses today.
+
+### 12.1 The full journey
+
+1. **`puffin init`** sets up a new project with its folder layout. *Not built yet* (BACKLOG).
+2. **First board:** create a high-level block diagram.
+3. **Choose components:** manually, or ask the AI for recommendations. Then start implementing the
+   diagram by adding the necessary passive and supporting components.
+4. **Templates:** reviewed subcircuits (§5.3) placed into the design; see §12.3.
+5. **KiCad sync:** the source of truth plus templates; deterministic lint and ERC; AI
+   implementation (it handles routing geometry, and its decisions must be backed by data);
+   engineer review, which verifies the work.
+6. **Firmware:** headers and setup come from the graph. The same pattern repeats here: an abstract
+   block diagram, then implementation with optional AI help. Planned visuals for RTOS behaviour:
+   who accesses a shared resource, and timing diagrams.
+7. **Build and flash:** deterministic, with agents helping to write tests.
+8. **Hardware-in-the-loop** (M6): agents check the output with the logic analyzer against the
+   datasheets, and the firmware is updated if needed.
+
+### 12.2 Move a pin
+
+The engineer drags a pin's assignment to another pin. While dragging, every pin shows a status,
+computed by `legal_pins`: current, free, connected (on another net), in use, needs override, or
+can't carry this signal.
+
+- **Can't carry this signal:** refused at once, with a toast naming free legal pins. No proposal
+  is made. **[reviewer correction]**
+- **In use** (the board's "pin occupied"): the move is proposed but refused. The proposal shows
+  the errors it would introduce (`pin-double-assigned`, `pin-net-conflict`), and there is no
+  proposal id to apply.
+- **Needs override** (a flagged pin, such as a strapping pin): refused with `flagged-pin` until an
+  explicit, recorded override is added (§2.5). With the override, the move proceeds like a free
+  pin. **[reviewer correction]**
+- **Swap:** two pins trading assignments is valid as one batch, because only the final state is
+  validated (`set_net` and `set_assignment_pin` ops through the core or MCP; tested in
+  `tests/test_batch.py`). The UI has no swap action today; a drag onto an in-use pin is refused as
+  above. **[reviewer correction]**
+- **Connected** (the target pin is already on another net): proposed like any move; validation
+  decides whether it introduces an error. The board doesn't cover this case.
+- **Free:** Puffin previews the change to `puffin.yaml`, the schematic and the firmware headers.
+  Then:
+  - **Engineer rejects:** the pin returns to its original place; nothing changes.
+  - **Engineer accepts, "Puffin only":** `puffin.yaml` changes, and the engineer updates the
+    schematic in KiCad. Until they do, `puffin check` reports `graph-drift`: the graph changed
+    KiCad-managed connectivity since the last sync. The proposal carried a `kicad-overwrite`
+    warning saying the next import would revert it. **[reviewer correction]**
+  - **Engineer accepts, "Puffin + schematic":** the pin moves in both, with the schematic write
+    verified by kicad-cli and left unconfirmed until the engineer confirms or restores it
+    (§12.4).
+
+### 12.3 Add a peripheral via a template
+
+1. The engineer decides on a peripheral and checks whether the library already has a template.
+2. **A template exists:** the engineer reviews it, makes or requests changes, and confirms. It is
+   added to the block diagram, and the engineer may connect it to other components.
+3. **No template exists:**
+   - **The engineer writes one from scratch**, then it is added to the block diagram.
+   - **The engineer works with the AI.** The same pattern again: an abstract block diagram, then a
+     verified implementation.
+     1. Start from the component's datasheet PDF and extract the information from it.
+     2. Design the template, backing it with evidence from the datasheets.
+     3. If KiCad has no symbol for a part, the AI makes one.
+     4. The AI draws the layout in KiCad and makes sure it passes ERC and works visually.
+     5. The engineer verifies and approves the proposed template; it is then added to the block
+        diagram.
+
+   The AI can propose all of this, but the engineer reviews it and makes the final call, editing
+   if needed. Only the engineer verifies a template (§5.3, PROTOCOL.md §12).
+
+### 12.4 Proposal states
+
+As PROTOCOL.md §7:
+
+| State | Next states (who) |
+|---|---|
+| Draft | Proposed (author) |
+| Proposed | Approved (engineer), Rejected (engineer), Stale (system), Withdrawn (author) |
+| Rejected | terminal: the engineer said no, with a reason; no changes made |
+| Stale | terminal: the truth changed underneath it; a new proposal may be made from it |
+| Withdrawn | terminal |
+| Approved | Applied (system) |
+| Applied | Write-back unconfirmed (if it wrote KiCad files), or terminal |
+| Write-back unconfirmed | Confirmed or Restored (engineer) |
+| Confirmed / Restored | terminal; Restored puts every written file back as it was before the proposal |
+
+**[reviewer correction]** The board draws Stale as following "Engineer rejects proposal".
+Rejected and Stale are separate states: one is a judgment, the other a timing fact. Today Puffin
+reports Stale as the `stale-proposal` error at apply time and has no Rejected record; see
+`docs/PROTOCOL_IMPLEMENTATION.md` §c.
+
+### 12.5 Open flows (WIP on the board)
+
+Listed, not designed yet:
+- **Change something in KiCad** (the KiCad-first edit and its import path, as a user flow).
+- **Accept an AI proposal** (end to end, from an MCP proposal to the engineer's approval).
+- **Undo a mistake** (today: undo proposes the inverse of the last applied change; the flow
+  around it is not drawn).
+- **Who edits what** (the editor × artifact matrix; PROTOCOL.md §4 has a draft awaiting Eli's
+  review).
