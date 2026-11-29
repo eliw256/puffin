@@ -547,3 +547,73 @@ The reviewer may want to update that section.
   option, key pinning, which steps need a signature, and which proposals to persist. Each has a
   recommendation in `docs/PROTOCOL_IMPLEMENTATION.md`.
 - **The proposed protocol changes 1–5 above.**
+
+---
+
+# Run 5 report, 2026-11-29: push, PR, and the run-4 review
+
+Scope, from Eli in chat: push and open a PR; then read CLAUDE.md and the newest section of
+docs/REVIEW.md ("Review of run 4", at the bottom); act on its approved instructions; append this
+report; stop.
+
+## Push and PR
+
+- I pushed `m5-authoring` to origin as a new branch and opened
+  [eliw256/puffin#6](https://github.com/eliw256/puffin/pull/6) into `main`. It's open and
+  mergeable, and the repository has no CI checks configured.
+- `m4-ui` (M4, 19 commits) was pushed earlier but never had its own PR. `m5-authoring` builds on
+  it, so PR #6 carries M4 and M5 together, as its description says.
+- Commits since run 4, all in the PR:
+  - `523460d`: `puffin template list/show/verify` work outside a project, on the bundled
+    templates. Before this, `template verify` failed from the repository root asking for
+    puffin.yaml.
+  - `1d67a5b`: Eli's layout edit, moving R_CC2 and its CC2 wiring 3.81 mm left.
+  - `7cbb8f6`: **the USB-C template, verified by Eli** on 2026-11-29 with `puffin template
+    verify` (content `1edfbe57…`, notes "Verified sources and layout"). Two tests now check
+    that it's verified.
+- The full suite passed before pushing: 617 passed, 2 skipped (the same two pre-existing skips).
+  ruff and mypy are clean.
+- This report is a new local commit after the push and is not on the PR yet.
+
+## The run-4 review: nothing approved, so nothing done
+
+- The section's own header says everything in it is proposed and not actionable until Eli
+  approves it.
+- None of the four instructions has an approval: no "Approved" under any of them, and no quoted
+  approval from Eli. Every "Decisions for Eli" answer is blank. Eli's chat message asked me to act
+  on *approved* instructions, which isn't an approval of these.
+- So I didn't commit docs/REVIEW.md, didn't change PROTOCOL.md, didn't start the Library, didn't
+  write docs/GITHUB_GATE.md, and changed no GitHub settings.
+
+Still open, as written in the review:
+
+| Item | What it asks | Waiting on |
+|---|---|---|
+| Instruction 1 | Commit docs/REVIEW.md (it is still untracked, so its history isn't recorded) | approval |
+| Instruction 2 | PROTOCOL.md v0.2 with run 4's changes 1–5, using the reviewer's choices, plus a changelog line | approval; the "Protocol changes 1–5" decision |
+| Instruction 3 | Library stages 1–2 (index, search, show, new; MCP tools; derived IDs) | approval; D1 and D2 |
+| Instruction 4 | docs/GITHUB_GATE.md for the PR-approval gate (G3), changing no settings | approval; D3 |
+| D1–D6 | ID format, location, signing, key pinning, signature scope, which proposals to persist | Eli's answers |
+
+Notes for the reviewer and Eli:
+- **D1:** the reviewer's caveat holds. Numbers allocated per prefix would collide on parallel
+  branches, for example two runs both taking PRP-0008. Date-and-slug IDs avoid that without a
+  central allocator.
+- **D3:** the plan question is real. I didn't check GitHub's current rules for branch protection
+  on private repositories; that can be looked up when D3 is decided.
+- **The USB-C template reminder is resolved.** Eli reviewed the template and ran `puffin template
+  verify` (`7cbb8f6`).
+- **The layout polish now has a cost.** The suggestions are: remove the CC/D± crossings by moving
+  R4 and R5, move the connector-side labels, and put C7 and D1 below the rail with ground
+  pointing down. The template is verified now, so any edit to `layout.kicad_sch` makes it
+  unverified until Eli verifies it again.
+- **CLAUDE.md is out of date on ordering.** It says REVIEW.md has its newest section at the top.
+  The reviewer has switched to newest at the bottom (the ordering note in "Review of run 4"),
+  which is proposed protocol change 4. I left CLAUDE.md alone: updating it belongs with that
+  change, which isn't approved yet.
+
+## Open questions for Eli
+
+- Approve or decline proposed instructions 1–4, and answer D1–D6 and the protocol-changes item, in
+  docs/REVIEW.md.
+- Push this report so PR #6 includes it?
