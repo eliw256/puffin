@@ -432,3 +432,118 @@ The report is in the commit after `d1ef3ff`.
   surge option, change it, or drop it?
 - **TVS0500 footprint.** Should I make a project-local footprint from TI's DRV0006A land
   pattern, or will you pick one?
+
+---
+
+# Run 4 report, 2026-11-28 (overnight): the protocol work order
+
+Scope: the overnight work order in docs/REVIEW.md, items 1–6. It is marked APPROVED by Eli
+(interim), quoting his chat message of 2026-11-28: "Turn it into PROTOCOL.md, I would like to run
+this overnight with minimal interference." Documentation and planning only. All commits are on
+`m5-authoring`; nothing is pushed or merged. I didn't touch templates, parts or product code,
+didn't start implementing the protocol, and didn't act on the "Decisions for Eli". docs/REVIEW.md
+is left untracked, as I found it.
+
+## Commits
+
+| Item | Commit | Summary |
+|---|---|---|
+| 1 | `c7ed8a6` | `PROTOCOL.md` v0.1 committed exactly as provided. |
+| 2 | `e65af9f` | Design board BRD-2026-11-28: outline with a front-matter header, plus the image. |
+| 3 | `c600f39` | `CLAUDE.md`, agent onboarding (80 lines). |
+| 4 | `eafb938` | `docs/PROTOCOL_IMPLEMENTATION.md`, the kernel design note (no code). |
+| 5 | `40b59fa` | PUFFIN_SPEC.md §12, user journey and flows. |
+| 6 | `270dca4` | BACKLOG: `puffin init`, protocol stages, on-demand datasheet extraction. |
+
+## Tests
+
+No product code changed, so I didn't rerun the suite. The last full run was at `98ce2b2`, the
+previous commit with code changes: 616 passed, 2 skipped. To check the spec's move-a-pin branches
+against real behaviour, I ran the service on a scratch copy of the fixture (results under item 5).
+
+## Item by item
+
+1. **PROTOCOL.md:** committed unchanged. Proposed changes are under "Proposed protocol changes"
+   below, not in the file (§9.6).
+2. **Board:** the outline gets YAML front matter: `id: BRD-2026-11-28`, title, author Eli, date
+   2026-11-28, the image file, and a note that the outline flattens the image's cross-links
+   ("(see above)") and the image is authoritative for which cards connect. The board text is
+   unchanged.
+3. **CLAUDE.md:** covers the reading order (as PROTOCOL.md §12, plus the milestone notes), the
+   channel conventions (what counts as actionable), run discipline, trust walls, evidence
+   standards and how to run the checks (pytest, ruff, mypy, plus kicad-cli and Playwright and what
+   happens without them). It points to PROTOCOL.md rather than copying it.
+4. **Design note:** sections a–e as asked, plus a table of what exists today. Main points:
+   - **Library:** items stay where they are; derived IDs map existing artifacts without
+     rewriting them (for example `SRC-puffin/usb-c-sink-usb2#pd-vsafe5v` for a template
+     citation, `DEC-11.4`, `RUN-…`, `REV-…`); keyword (BM25) search through CLI and MCP.
+   - **Channel:** one Markdown file per message (avoids the merge conflicts M3 found with
+     append-only files); REVIEW.md and RUN_REPORT.md become generated views; alerting by inbox at
+     start, GitHub mirroring, or scheduled runs.
+   - **Proposals:** persistent records with the §7 states. Today's mapping: the `p_` hash ids,
+     `.puffin/history.jsonl`, the write-back checkpoint, and the `stale-proposal` error.
+   - **Gate:** four options (local page, a separate static page, GitHub PR approval, signed
+     commit), a threat model per option, key pinning and the interim mechanism. The WebAuthn
+     specifics come from general knowledge and are marked *(unverified)*; a spike is the stage
+     before the gate.
+   - **Stages:** seven, with effort in builder runs and what each replaces.
+   - **Decisions for Eli:** D1–D6, each with options and a recommendation.
+5. **Spec §12:** the journey, move-a-pin, add-a-peripheral and the proposal states, citing
+   BRD-2026-11-28, with the reviewer's corrections marked. I checked the move-a-pin branches
+   against the code instead of describing them from the board alone:
+   - **Can't carry this signal:** refused on drop, with free legal pins suggested.
+   - **In use:** proposed but refused with `pin-double-assigned` and `pin-net-conflict`; there is
+     no proposal id to apply.
+   - **Needs override:** refused with `flagged-pin` until an override is recorded.
+   - **Swap:** works as one batch through the core or MCP (`tests/test_batch.py`), but the UI has
+     no swap action. Two plain `move_pin` ops don't swap: the second moves both assignments.
+   - **"Puffin only":** ends in the `graph-drift` warning, after the `kicad-overwrite` warning at
+     propose time.
+   - **Connected** (target already on another net): the board doesn't cover it, so the spec says
+     validation decides, without inventing more.
+
+   It's §12, not inserted earlier, so existing references to §11 (DECISIONS.md) stay valid. The
+   WIP flows are listed as open.
+6. **BACKLOG:** a new Project section (`puffin init`), a new Protocol section (the seven stages,
+   blocked on D1–D6), and on-demand datasheet extraction under Parts.
+
+## Proposed protocol changes (for Eli's approval, §9.6)
+
+1. **Who records an interim approval.** §8's rules say agents never create approval records, but
+   the interim mechanism has the reviewer, an agent, record the approval in REVIEW.md.
+   *Proposal:* call the reviewer's entry a quotation, not an approval record, or have Eli add
+   interim approvals himself (or use GitHub PR approvals, which §8 already allows).
+2. **Overlapping authority in the truth map (§4).** `puffin.yaml` is authoritative for nets, and
+   `.kicad_sch` for connectivity, and each lists the other as its source.
+   *Proposal:* say that connectivity is shared and reconciled. Import brings KiCad's changes in,
+   verified write-back sends Puffin's out, `.puffin/state.json` records the last point they
+   agreed, and drift warnings flag either side changing.
+3. **Which proposals need a signature (§7).** As written, every proposal passes through Approved
+   with a signature. Under Principle 2, the engineer's own UI edits would then need a passkey tap
+   per drag. *Proposal:* add a scope rule (design note D5; recommendation: gate agent-authored
+   proposals, verification, write-back confirm/restore, DECISIONS entries and protocol changes).
+4. **"Latest" review and report (§12).** REVIEW.md puts the newest section at the top, RUN_REPORT.md
+   at the bottom. *Proposal:* pick one order, or say "newest section" explicitly. It goes away
+   once the channel exists.
+5. **IDs with slashes (§5).** `TPL-` and `PRT-` use the existing ids, which contain `/`
+   (`TPL-puffin/usb-c-sink-usb2`). That's fine for search, but those IDs can't be file names.
+   *Proposal:* note that `TPL-`/`PRT-` IDs are references, not file names.
+
+## The "Decisions for Eli" in REVIEW.md are out of date
+
+- **1. TVS0500 as the VBUS surge option:** answered in chat on 2026-11-28 ("Let's drop TVS0500 and
+  its footprint then"). It was carried out in `98ce2b2` (option, part, citations, extract and test
+  removed).
+- **2. TVS0500 footprint:** moot.
+- **3. The USB-C template layout:** Eli tidied it in KiCad, and with his approved cleanup it's in
+  `98ce2b2`: it matches the template, places with kicad-cli verification, and has no lint errors.
+  What's left is Eli's: review the template's citations and run `puffin template verify`.
+
+The reviewer may want to update that section.
+
+## Open questions for Eli
+
+- **The design note's D1–D6:** ID format, where Library and channel files live, the signing
+  option, key pinning, which steps need a signature, and which proposals to persist. Each has a
+  recommendation in `docs/PROTOCOL_IMPLEMENTATION.md`.
+- **The proposed protocol changes 1–5 above.**
