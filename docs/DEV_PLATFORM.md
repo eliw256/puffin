@@ -1,16 +1,16 @@
 # Dev platform: design note
 
-Status: proposed, waiting for Eli's approval; no code until then. Written 2026-11-29 by the
-builder (Claude Code).
+Status: approved, with amendments (docs/REVIEW.md, "Review of the dev platform design note",
+2026-11-30; interim, quoting Eli 2026-11-29: "Approve all. I like the name Burrow."). Decisions
+P1–P8 are recorded at the end; the reviewer's five amendments are applied and marked
+**[amendment N]**. Written 2026-11-29 by the builder (Claude Code), amended 2026-11-30.
 
 Step 1 of the brief (`docs/DEV_PLATFORM_BRIEF.md`, BRD-2026-11-29-dev-platform), written on Eli's
 instruction in chat on 2026-11-29: "We are going to build the dev platform. Read
 DEV_PLATFORM_BRIEF.md in full, write the design note, then stop for approval."
 
-Nothing here is built. The static prototype (brief step 2) comes after Eli approves this note.
-Choices that need Eli are collected at the end under "Decisions for Eli", each with a
-recommendation. The working name below is **Burrow** (puffins share burrows), a placeholder until
-Eli names it (decision P1).
+Nothing here is built yet. The static prototype (brief step 2) is next. The name is **Burrow**
+(P1).
 
 ## a. What it is
 
@@ -89,7 +89,7 @@ decisions:                # only on kind: question/review: each answerable separ
   - id: d1                # cited as MSG-…#d1
     question: "Builder identity: create a separate GitHub identity for agents?"
     options: [a separate account, a fine-grained token]
-    recommendation: "a fine-grained token scoped to this repository"
+    recommendation: "a separate machine account"   # [amendment 2]
 ---
 Body in Markdown. Self-contained: no "see above".
 ```
@@ -177,6 +177,30 @@ enumerates every CLI command, MCP tool and HTTP route and fails if any of them r
 records come only from the UI, and they are all unsigned, because a local page can't prove who
 typed (§j).
 
+**Provenance [amendment 3].** Any agent can claim any other agent's name (`--as reviewer` from
+the builder). That's the rubber-stamp failure: a builder approving its own work as the reviewer.
+Burrow makes it visible rather than pretending to prevent it:
+- every record shows its **git provenance** next to its `from:`: the identity that committed the
+  file, or "uncommitted";
+- `burrow.toml` maps parties to expected committer identities, for example builder → the
+  builder's machine account once it exists;
+- a record whose committer doesn't match its `from:` is flagged in the UI, the brief and
+  `burrow check`.
+
+Until the builder commits as its own account, every record is committed as Eli's identity, and
+the UI says that provenance can't tell the parties apart yet.
+
+**Where the CLI runs [amendment 4].** The reviewer posts from a Linux VM with the repository
+mounted, not from Claude Code. The `burrow` CLI therefore needs:
+- no running server;
+- no GitHub token;
+- installation with `uv`;
+- no macOS-only dependencies (only the standard library, `ruamel.yaml`, `pydantic`; the server
+  pieces are imported only by `burrow ui`).
+
+The CLI writes records directly to the files, with exclusive create. The test suite runs on Linux
+as well as macOS: a CI job or a container run, recorded in the run report.
+
 ## e. The UI (brief step 2 prototypes it first)
 
 - **Inbox (home):** what needs the current party.
@@ -231,6 +255,9 @@ Anything gated also shows its PR requirement. An unanswered decision only ever a
 
 ## g. Migrating REVIEW.md and RUN_REPORT.md
 
+0. **[amendment 5]** docs/REVIEW.md must be committed first (it is, since work-order item 1), so
+   the migration reads committed history, not a working copy an editor may overwrite.
+   `burrow migrate` refuses if either file has uncommitted changes.
 1. `burrow migrate --dry-run` lists what would be created.
    - Each REVIEW.md `#` section becomes a `kind: review` message from the reviewer; each
      RUN_REPORT.md `#` section becomes a `kind: report` message from the builder.
@@ -260,6 +287,13 @@ Anything gated also shows its PR requirement. An unanswered decision only ever a
 - **No write calls exist in the code.** A test checks that the GitHub client only issues `GET`.
 - **"The engineer"** is configured in `burrow.toml` (`engineer_github: eliw256`). Only an approving
   review by that login at the current head commit counts as Approved.
+- **No builder identity yet [amendment 1].** GitHub doesn't let a PR's author approve it, and as
+  of 2026-11-30 the builder opens PRs as eliw256. So no PR can reach Approved, and the gate
+  display can't work until the builder has its own machine account.
+  - Burrow detects this: the PR's author is the engineer's account.
+  - It says so plainly on the proposal page and in the inbox: "PRs are authored by the engineer's
+    account: approvals impossible."
+  - It never shows such a PR as approved or approvable.
 
 ## i. Extension point: Puffin plugs in
 
@@ -297,7 +331,8 @@ model simple. Burrow loads only the extensions named in its own configuration fi
 | Read the UI's token, for example from the terminal that started `burrow ui`, and post through the API as Eli | The same as above: what it can produce is an unsigned answer, never an approval |
 | Delete or rewrite records | Git history. Records are never edited in place, so an edit shows as a diff. |
 | Edit Burrow's own code to change what counts as Approved | Only CI on a protected branch, or Eli's review of the PR, catches this. The same limit as the gate note (docs/PROTOCOL_IMPLEMENTATION.md §d). |
-| Approve a PR as Eli | **Only if it holds Eli's GitHub credentials.** That is the open builder-identity decision in REVIEW.md. Until it's fixed, the gate is a convention, and Burrow should say so in the UI. |
+| Approve a PR as Eli | **Only if it holds Eli's GitHub credentials.** That is the open builder-identity decision in REVIEW.md, and the fix is a separate machine account; a token on Eli's account still acts as Eli. Until then, no PR can be approved at all (§h, amendment 1), and the UI says so. |
+| Post as another agent (`--as reviewer`) | Shown, not prevented: the git provenance next to `from:` and the mismatch flag (§d, amendment 3) |
 
 Through Burrow itself, an agent **can't** approve, sign, verify, confirm or restore anything. No
 such path exists, and a test enumerates the surface. It also can't write to GitHub, because the
@@ -323,7 +358,21 @@ Each stage is one or more runs, with tests, the full suite green and a PR:
 - Two concurrent writers don't overwrite each other (a test with parallel processes).
 - The migrated history is browsable.
 
-## Decisions for Eli
+## Decisions (answered 2026-11-30)
+
+Answered in docs/REVIEW.md, "Review of the dev platform design note" (interim, quoting Eli,
+2026-11-29: "Approve all. I like the name Burrow."), each per the recommendation:
+- **P1:** the name is Burrow.
+- **P2:** (a), a `burrow/` package in this repository that never imports `puffin`.
+- **P3:** (a), Svelte 5 + Vite with shared design tokens.
+- **P4:** (a), runs as `runs/RUN-…` records with reports as messages. It needs the PROTOCOL.md §5
+  change, which lands in a gated PR.
+- **P5:** (a), unsigned answers authorize non-gated scope only.
+- **P6:** (a), unauthenticated GitHub reads, with an optional read-only token.
+- **P7:** (a), build after M5 Run A.
+- **P8:** (a), generated views during the transition, then retire them.
+
+The options as first written:
 
 - **P1. Name.** *Recommendation:* pick a short name now, since it becomes the package and command.
   "Burrow" is a placeholder.
