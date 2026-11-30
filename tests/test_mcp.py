@@ -64,7 +64,8 @@ async def error_code(client: Client, tool: str, **arguments: Any) -> str:
 TOOLS = {
     "get_project", "query_pins", "query_net", "legal_pins", "get_part", "search_docs",
     "read_doc_section", "check", "propose_edit", "propose_import_kicad", "apply_edit", "generate",
-    "library_search", "library_get",
+    "library_search", "library_get", "list_templates", "get_template", "propose_template",
+    "render_schematic", "lint_layout", "list_parts",
 }  # fmt: skip
 
 
@@ -93,6 +94,7 @@ async def test_propose_edit_schema_lists_every_operation(client: Client) -> None
     for name in OPERATIONS:
         assert f'"{name}"' in schema, name
     assert {m.model_fields["op"].annotation.__args__[0] for m in MODELS} == set(OPERATIONS)  # type: ignore[union-attr]
+    assert '"place"' in schema  # schematic-only op, not a core graph operation
 
 
 async def test_contract_in_instructions_prompt_and_resource(client: Client) -> None:

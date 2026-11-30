@@ -72,6 +72,12 @@ class PartLibrary:
             self._cache[part_id] = self._load(part_id) or _synthesized(part_id)
         return self._cache[part_id]
 
+    def ids(self) -> list[str]:
+        """Every part file's id across the roots (synthesized parts aren't listed)."""
+        found = {f"{path.parent.name}/{path.stem}" for root in self.roots
+                 for path in root.glob("*/*.yaml")}  # fmt: skip
+        return sorted(found)
+
     def adopted_part(self, lib_id: str) -> str | None:
         """The part a KiCad symbol of `lib_id` is adopted as on import, or None.
 
