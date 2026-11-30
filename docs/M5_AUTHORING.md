@@ -733,3 +733,48 @@ Until then, the template can't load as cited, so it can't pass (rule b).
   same transaction and are saved in the checkpoint, so restore undoes them (or deletes a created
   file). ERC runs with them in place, and D1's `lib_symbol_issues` warning is gone.
   - Symbol lookup now skips sym-lib-table entries whose file doesn't exist.
+
+## As built: step 6, MCP tools (2026-11-30, M5 Run A)
+
+Per docs/M5_PLAN.md Run A and §e above.
+- **New tools** (all read-only; proposals still apply only through `apply_edit`):
+  - `list_templates(query?, status?)`: each entry carries its Library ID (`TPL-…`).
+  - `get_template(id)`: adds `citation_ids` (citation key → `SRC-<template>#<key>`) and the
+    stored layout, rendered to SVG and PNG under `.puffin/renders/`, with whether check 6a
+    passed.
+  - `propose_template(…)`: the existing service path. It adds `citation_ids` and, with
+    writeback, a render of the incoming area. Its lint findings are in the writeback plan.
+  - `render_schematic(proposal_id?, schematic?, region?)`: the current file or a proposal's
+    result, cropped to the incoming area by default.
+  - `lint_layout(proposal_id?)`: for a proposal, or, with none, the items added since the last
+    confirm (the uuids not in the checkpoint copy).
+  - `list_parts(kind?)`: `get_part` gains `library_id`; it already returned parameters and
+    ratings.
+- **Agent additions:** over MCP, every `add_component` needs a `rationale` and `cites`, each of
+  which must resolve as a Library ID or a doc section id.
+  - Otherwise the call is refused with `addition-uncited`. When it resolves, the component is
+    flagged `unverified-addition`, which can't be suppressed.
+  - The reason and citations stay in the proposal; the graph doesn't store them.
+  - With writeback, new parts go through the additions writer.
+  - The engineer's own UI and CLI edits aren't flagged (PROTOCOL.md v0.2 §7).
+- **`place` ops** (`puffin/kicad/place.py`) are schematic-only. They're only allowed while a
+  write-back is pending, and can't be mixed with graph edits.
+  - A part moves with its own wiring: the new wires reachable from its pins, plus the labels,
+    junctions, no-connects and power symbols on them (at wire ends or along wires). A whole
+    instance moves as one block.
+  - Refused:
+    - anything that existed at the checkpoint;
+    - a part wired to another part (move the instance instead);
+    - moves that aren't multiples of 1.27 mm.
+  - Every move is linted against the checkpoint copy and verified by kicad-cli: the netlist must
+    not change. Applying it stacks on the pending checkpoint, so `writeback restore` undoes it
+    too.
+- **Contract:** rules 9–13 in the MCP instructions (templates first; cited additions; Library
+  IDs; never verify, confirm or restore; show diff, lint and render). PUFFIN_SPEC.md §8 matches.
+- **Tests:** `tests/test_mcp_authoring.py`.
+  - No tool name contains verify, confirm, restore, approve or sign.
+  - The MCP and CLI paths write byte-identical `puffin.yaml` and schematic.
+  - An illegal binding is refused, naming the port and the rule.
+  - Addition citations are enforced.
+  - `place` works for an instance and for a single part, and refuses existing parts, wired parts
+    and off-grid moves.

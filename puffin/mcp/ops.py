@@ -20,7 +20,9 @@ class _Op(BaseModel):
 
 class AddComponent(_Op):
     """Add a component on a board. Generic parts (generic/resistor, ...) take `value`,
-    `params`, `footprint` and `dnp` (do not populate)."""
+    `params`, `footprint` and `dnp` (do not populate). From an AI, an addition that comes from
+    no template needs `rationale` (why) and `cites` (Library IDs, e.g. SRC-..., or doc section
+    ids); it is flagged unverified-addition in review."""
 
     op: Literal["add_component"]
     ref: str
@@ -31,6 +33,8 @@ class AddComponent(_Op):
     params: dict[str, str | float] | None = None
     footprint: str | None = None
     dnp: bool = False
+    rationale: str | None = None
+    cites: list[str] | None = None
 
 
 class SetComponent(_Op):
@@ -188,6 +192,18 @@ class RemoveInstance(_Op):
     name: str
 
 
+class Place(_Op):
+    """Move a part Puffin added (with its own wiring), or a whole template instance, by
+    (dx, dy) mm in its schematic, while that write-back is still pending (not yet confirmed).
+    Multiples of 1.27 mm. Existing hand-placed items never move. Always a schematic write."""
+
+    op: Literal["place"]
+    ref: str | None = None
+    instance: str | None = None
+    dx: float
+    dy: float
+
+
 EditOp = Annotated[
     AddComponent
     | SetComponent
@@ -206,7 +222,8 @@ EditOp = Annotated[
     | SetRail
     | RemoveRail
     | AddInstance
-    | RemoveInstance,
+    | RemoveInstance
+    | Place,
     Field(discriminator="op"),
 ]
 
@@ -215,3 +232,6 @@ MODELS: tuple[type[_Op], ...] = (
     RemoveNet, AssignPin, UnassignPin, SetAssignmentPin, MovePin, AddOverride, RemoveOverride,
     SetRail, RemoveRail, AddInstance, RemoveInstance,
 )  # fmt: skip
+# ops that change the schematic only, not the graph (not core OPERATIONS)
+SCHEMATIC_MODELS: tuple[type[_Op], ...] = (Place,)
+AGENT_FIELDS = ("rationale", "cites")  # stripped before the core sees an op

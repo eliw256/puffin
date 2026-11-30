@@ -102,6 +102,74 @@ def build_server(path: Path) -> MCPServer:
         return tool_result(lambda: service.legal_pins(component, peripheral, signal))
 
     @server.tool(annotations=READ)
+    def list_templates(
+        query: Annotated[str | None, Field(description="words to match, e.g. 'usb-c'")] = None,
+        status: Annotated[str | None, Field(description="'verified' or 'unverified'")] = None,
+    ) -> CallToolResult:
+        """Templates (reviewed subcircuits): id, title, version, review status (verified by
+        whom and when, or unverified), ports and parameters. Prefer a verified template to
+        drawing a circuit yourself."""
+        return tool_result(lambda: service.list_templates(query, status))
+
+    @server.tool(annotations=READ)
+    def get_template(
+        id: Annotated[str, Field(description="template id, e.g. puffin/usb-c-sink-usb2")],
+    ) -> CallToolResult:
+        """A template's full definition, each citation's Library ID, and its stored layout
+        rendered (SVG and PNG paths under .puffin/renders/)."""
+        return tool_result(lambda: service.get_template(id))
+
+    @server.tool(annotations=READ)
+    def propose_template(
+        template: Annotated[str, Field(description="template id")],
+        board: Annotated[str, Field(description="board to place it on")],
+        instance: Annotated[str, Field(description="instance name, upper case, e.g. USB")],
+        bindings: Annotated[
+            dict[str, str], Field(description="port -> existing net or COMPONENT.PIN")
+        ],
+        params: Annotated[
+            dict[str, str | float | bool] | None, Field(description="parameter values")
+        ] = None,
+        writeback: Annotated[
+            bool, Field(description="also place the block in the schematic (kicad-cli verified)")
+        ] = False,
+    ) -> CallToolResult:
+        """Place a template as ONE proposal: components, nets, BOM lines, citations with
+        Library IDs, warnings (template-unverified when it is), and with writeback the schematic
+        diff, lint findings and a render. Show it all before apply_edit."""
+        return tool_result(
+            lambda: service.propose_template(template, board, instance, bindings, params, writeback)
+        )
+
+    @server.tool(annotations=READ)
+    def render_schematic(
+        proposal_id: Annotated[
+            str | None, Field(description="render this proposal's written schematic")
+        ] = None,
+        schematic: Annotated[str | None, Field(description="which schematic file")] = None,
+        region: Annotated[list[float] | None, Field(description="[x0, y0, x1, y1] in mm")] = None,
+    ) -> CallToolResult:
+        """SVG and PNG of the current schematic or a proposal's result (cropped to its incoming
+        area by default). Returns file paths under .puffin/renders/."""
+        return tool_result(lambda: service.render_schematic(proposal_id, schematic, region))
+
+    @server.tool(annotations=READ)
+    def lint_layout(
+        proposal_id: Annotated[str | None, Field(description="lint this proposal")] = None,
+    ) -> CallToolResult:
+        """Layout lint findings (errors block write-back): for a proposal, or for the items
+        added since the last confirm when no proposal is given."""
+        return tool_result(lambda: service.lint_layout(proposal_id))
+
+    @server.tool(annotations=READ)
+    def list_parts(
+        kind: Annotated[str | None, Field(description="e.g. resistor, protection")] = None,
+    ) -> CallToolResult:
+        """Part files: id, kind, the symbol Puffin places, parameters and rated pins. Use
+        get_part for the full definition."""
+        return tool_result(lambda: service.list_parts(kind))
+
+    @server.tool(annotations=READ)
     def library_search(
         query: Annotated[str, Field(description="an ID (DEC-11.4) or words ('USB-C VBUS diode')")],
         limit: Annotated[int, Field(description="at most this many results (1-50)")] = 10,
@@ -155,17 +223,21 @@ def build_server(path: Path) -> MCPServer:
         writeback: Annotated[
             bool,
             Field(
-                description="also move the pin in the KiCad schematic (pin moves on a "
-                "label or label stub only; verified with kicad-cli)"
+                description="also write the KiCad schematic, verified with kicad-cli: pin "
+                "moves on a label or label stub, or new components placed in the incoming area"
             ),
         ] = False,
     ) -> CallToolResult:
         """Dry-run graph edits: returns a proposal id, the puffin.yaml diff, the generated
         header diffs and validation, plus the schematic diff with writeback. Writes nothing.
         Show every diff before apply_edit. A kicad-overwrite warning's hint says whether
-        writeback can apply the change."""
+        writeback can apply the change. Prefer propose_template: an add_component from no
+        template needs `rationale` and `cites` (Library IDs) and is flagged unverified-addition.
+        `place` ops (alone) move parts Puffin added while their write-back is pending."""
         return tool_result(
-            lambda: service.propose_edit([op.to_op() for op in ops], writeback=writeback)
+            lambda: service.propose_edit(
+                [op.to_op() for op in ops], writeback=writeback, agent=True
+            )
         )
 
     @server.tool(annotations=READ)

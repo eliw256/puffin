@@ -27,8 +27,10 @@ from puffin.kicad.additions import plan_additions
 from puffin.kicad.changes import build_changes
 from puffin.kicad.export import KiCadCliError, export_netlist
 from puffin.kicad.fields import plan_fields
+from puffin.kicad.lint import lint
 from puffin.kicad.mapping import map_pin
 from puffin.kicad.netlist import Node
+from puffin.kicad.place import Move, plan_place
 from puffin.kicad.schematic import SchematicError, read_schematic, symbol_graphics
 from puffin.kicad.state import drift_issues, record_sync, schematic_hash
 from puffin.kicad.writeback import WritebackPlan, lock_file, plan_writeback
@@ -51,6 +53,7 @@ MCP_CODES: dict[str, Severity] = {
     "invalid-argument": Severity.ERROR,
     "invalid-library": Severity.ERROR,
     "invalid-template": Severity.ERROR,
+    "addition-uncited": Severity.ERROR,
     "kicad-cli-failed": Severity.ERROR,
     "not-found": Severity.ERROR,
     "output-blocked": Severity.ERROR,
@@ -444,6 +447,7 @@ class PuffinService:
         return {
             "ok": True,
             "part": definition.model_dump(mode="json", exclude_none=True),
+            "library_id": f"PRT-{definition.id}",
             "has_datasheet": bool(sections or definition.docs.datasheet),
             "sources": definition.sources,
             "doc_sections": sections,
@@ -541,17 +545,34 @@ class PuffinService:
         return "p_" + sha256(canonical.encode())[:12]
 
     def propose_edit(
-        self, ops: list[dict[str, Any]], writeback: bool = False, additions: str | None = None
+        self,
+        ops: list[dict[str, Any]],
+        writeback: bool = False,
+        additions: str | None = None,
+        agent: bool = False,
     ) -> dict[str, Any]:
         """Dry-run `ops`. With `writeback`, also plan and verify the schematic edit: pin moves
         by default, or, with `additions` (the note to write), new parts placed by the additions
-        writer."""
+        writer. `place` ops move parts Puffin added while their write-back is pending.
+
+        `agent` (the MCP path): every `add_component` needs a `rationale` and `cites` that
+        resolve (Library IDs or doc section ids); each is flagged `unverified-addition`, and with
+        `writeback` the new parts go through the additions writer."""
+        if any(op.get("op") == "place" for op in ops):
+            return self._propose_place(ops)
+        flagged: list[Issue] = []
+        if agent:
+            flagged = self._agent_additions(ops)
+            if writeback and additions is None and any(o.get("op") == "add_component"
+                                                       for o in ops):  # fmt: skip
+                additions = "Added by Puffin: AI proposal, unverified (no template)"
+        ops = [{k: v for k, v in op.items() if k not in ("rationale", "cites")} for op in ops]
         project = self.project()
         base = sha256(project.dumps())
         preview = self._preview(project, ops)
         result = preview["result"]
         summary = [Op.from_dict(op).label if "op" in op else "invalid op" for op in ops]
-        warnings = list(result.warnings)
+        warnings = list(result.warnings) + flagged
         response: dict[str, Any] = {
             "ok": result.ok,
             "proposal_id": None,
@@ -688,11 +709,261 @@ class PuffinService:
                             "call library_search to find IDs")  # fmt: skip
         return {"ok": True, **item.to_dict()}
 
-    def list_templates(self) -> dict[str, Any]:
-        return list_templates(self._templates())
+    # --- agent additions and place ops --------------------------------------------------
+
+    def _cite_resolves(self, cite: str) -> bool:
+        if self._library_index().get(cite) is not None:
+            return True
+        try:
+            self.read_doc_section(cite)
+        except ToolError:
+            return False
+        return True
+
+    def _agent_additions(self, ops: list[dict[str, Any]]) -> list[Issue]:
+        """`unverified-addition` warnings for an agent's add_component ops; ToolError when one
+        lacks a rationale or a resolving citation."""
+        warnings: list[Issue] = []
+        for op in ops:
+            if op.get("op") != "add_component":
+                continue
+            ref = str(op.get("ref", "?"))
+            rationale = str(op.get("rationale") or "").strip()
+            cites = [str(c) for c in op.get("cites") or []]
+            if not rationale or not cites:
+                raise ToolError(
+                    "addition-uncited", f"components.{ref}",
+                    f"{ref} comes from no template: it needs a rationale and at least one citation",
+                    "add rationale (why it's needed) and cites (Library IDs from library_search, "
+                    "or doc section ids), or use a verified template",
+                )  # fmt: skip
+            unresolved = [c for c in cites if not self._cite_resolves(c)]
+            if unresolved:
+                raise ToolError(
+                    "addition-uncited", f"components.{ref}",
+                    f"{ref}: citation(s) {', '.join(unresolved)} resolve to nothing",
+                    "cite Library IDs (library_search) or doc section ids (search_docs)",
+                )  # fmt: skip
+            warnings.append(Issue(
+                Severity.WARNING, "unverified-addition", f"components.{ref}",
+                f"{ref} ({op.get('part')}) is an AI addition from no template: {rationale} "
+                f"(cites {', '.join(cites)})",
+                "the engineer reviews the reason and citations; a verified template is preferred",
+            ))  # fmt: skip
+        return warnings
+
+    def _propose_place(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
+        """Schematic-only moves of items added since the last confirm, verified by kicad-cli."""
+        from decimal import Decimal
+
+        project = self.project()
+        base = sha256(project.dumps())
+        if not all(op.get("op") == "place" for op in ops):
+            raise ToolError("invalid-argument", "ops", "place ops can't be mixed with graph edits",
+                            "apply the graph edit first, then propose the place ops")  # fmt: skip
+        by_schematic: dict[str, list[Move]] = defaultdict(list)
+        for op in ops:
+            ref, name = op.get("ref"), op.get("instance")
+            if bool(ref) == bool(name):
+                raise ToolError("invalid-argument", "ops", "a place op names a ref or an instance",
+                                "give exactly one of ref and instance")  # fmt: skip
+            if ref:
+                refs = [ref]
+            else:
+                spec = project.model.instances.get(str(name))
+                refs = list(spec.components.values()) if spec else []
+            if not refs or any(r not in project.model.components for r in refs):
+                raise ToolError(
+                    "not-found", str(ref or name), f"no component or instance '{ref or name}'",
+                    "call get_project for refs and instances",
+                )  # fmt: skip
+            board = project.model.components[refs[0]].board
+            sch = project.model.boards[board].kicad_schematic
+            if not sch:
+                raise ToolError(
+                    "invalid-argument", str(ref or name),
+                    f"board {board} has no KiCad schematic", "nothing to place",
+                )  # fmt: skip
+            by_schematic[sch].append(Move(Decimal(str(op["dx"])), Decimal(str(op["dy"])),
+                                          ref=ref, instance=name))  # fmt: skip
+        plans = [plan_place(self.root, sch, moves, project.model)
+                 for sch, moves in sorted(by_schematic.items())]  # fmt: skip
+        summary = [f"place {op.get('ref') or 'instance ' + str(op.get('instance'))} by "
+                   f"({op['dx']}, {op['dy']}) mm" for op in ops]  # fmt: skip
+        response: dict[str, Any] = {
+            "ok": all(p.available for p in plans), "proposal_id": None, "base_sha256": base,
+            "summary": summary, "diff": "", "introduced_errors": [], "generated": [],
+            "writeback": [p.to_dict() for p in plans], "warnings": [],
+        }  # fmt: skip
+        if not response["ok"]:
+            reason = "; ".join(f"{p.schematic}: {p.reason}" for p in plans if not p.available)
+            response["errors"] = [Issue(MCP_CODES["writeback-unavailable"],
+                                        "writeback-unavailable", "place", reason,
+                                        "place only items Puffin added since the last confirm")
+                                  .to_dict()]  # fmt: skip
+            return response
+        response["warnings"] = issues_json([Issue(
+            Severity.WARNING, "kicad-writeback", f"kicad_schematic {p.schematic}",
+            "applying also writes " + p.schematic + ": " + "; ".join(p.edits)
+            + " (verified with kicad-cli)",
+            "review it in KiCad afterwards, then run `puffin writeback confirm`",
+        ) for p in plans])  # fmt: skip
+        extra = json.dumps({"sch": [p.original_sha256 for p in plans]})
+        proposal_id = self._proposal_id("place", base, ops, extra)
+        self._register(Proposal(proposal_id, "place", [], base, summary, writeback=plans))
+        response["proposal_id"] = proposal_id
+        return response
+
+    # --- schematic renders and lint -------------------------------------------------------
+
+    def _render_refs(self, svg: str, png: bytes, stem: str) -> dict[str, Any]:
+        folder = self.root / ".puffin" / "renders"
+        folder.mkdir(parents=True, exist_ok=True)
+        digest = sha256(svg.encode())[:12]
+        svg_path, png_path = folder / f"{stem}-{digest}.svg", folder / f"{stem}-{digest}.png"
+        svg_path.write_text(svg, encoding="utf-8")
+        png_path.write_bytes(png)
+        return {"svg": svg_path.relative_to(self.root).as_posix(),
+                "png": png_path.relative_to(self.root).as_posix()}  # fmt: skip
+
+    def _schematic_of(self, schematic: str | None) -> str:
+        names = schematics(self.project().model)
+        if schematic is None:
+            if not names:
+                raise ToolError("not-found", "schematic", "the project has no KiCad schematic",
+                                "set boards.<name>.kicad_schematic")  # fmt: skip
+            return sorted(names)[0]
+        if schematic not in names:
+            raise ToolError("not-found", schematic, f"no schematic '{schematic}' in the project",
+                            "schematics: " + ", ".join(sorted(names)))  # fmt: skip
+        return schematic
+
+    def render_schematic(
+        self,
+        proposal_id: str | None = None,
+        schematic: str | None = None,
+        region: list[float] | None = None,
+    ) -> dict[str, Any]:
+        """SVG and PNG of a schematic: the current file, or a proposal's written result (cropped
+        to its incoming area unless `region` [x0, y0, x1, y1] mm is given). Files go to
+        .puffin/renders/; the paths are returned."""
+        from puffin.kicad.render import crop, export_svg, to_png
+
+        text: bytes | None = None
+        area: list[float] | None = list(region) if region else None
+        if proposal_id is not None:
+            proposal = self.proposals.get(proposal_id)
+            if proposal is None:
+                raise ToolError("proposal-unknown", proposal_id, "no such proposal",
+                                "propose again; proposals live in memory")  # fmt: skip
+            plans = [p for p in proposal.writeback if p.available]
+            if not plans:
+                raise ToolError("not-found", proposal_id, "this proposal writes no schematic",
+                                "propose with writeback")  # fmt: skip
+            plan = plans[0] if schematic is None else next(
+                (p for p in plans if p.schematic == schematic), plans[0])  # fmt: skip
+            schematic, text = plan.schematic, plan.modified
+            plan_area = getattr(plan, "area", None)
+            if area is None and plan_area:
+                area = list(plan_area)
+        name = self._schematic_of(schematic)
+        try:
+            svg = export_svg(self.root / name, text)
+        except KiCadCliError as exc:
+            raise ToolError("kicad-cli-failed", name, str(exc), "install KiCad 9") from exc
+        if area is not None:
+            if len(area) != 4:
+                raise ToolError("invalid-argument", "region", "region is [x0, y0, x1, y1] in mm",
+                                "pass four numbers")  # fmt: skip
+            svg = crop(svg, (area[0], area[1], area[2], area[3]))
+        refs = self._render_refs(svg, to_png(svg), Path(name).stem)
+        return {"ok": True, "schematic": name, "proposal_id": proposal_id, "region": area, **refs}
+
+    def lint_layout(self, proposal_id: str | None = None) -> dict[str, Any]:
+        """Layout lint findings: a proposal's planned schematic, or, with no proposal, the items
+        added since the last confirm (the pending write-back) in each schematic."""
+        results: list[dict[str, Any]] = []
+        if proposal_id is not None:
+            proposal = self.proposals.get(proposal_id)
+            if proposal is None:
+                raise ToolError("proposal-unknown", proposal_id, "no such proposal",
+                                "propose again; proposals live in memory")  # fmt: skip
+            for plan in proposal.writeback:
+                findings = getattr(plan, "lint", None)
+                if findings is None and plan.available:
+                    findings = lint(plan.modified.decode(), plan.original.decode())
+                results.append({"schematic": plan.schematic,
+                                "findings": [f.to_dict() for f in findings or []]})  # fmt: skip
+            return {"ok": True, "proposal_id": proposal_id, "schematics": results}
+        saved = checkpoint.read(self.root)
+        for name in sorted(schematics(self.project().model)):
+            copy = saved.files.get(name) if saved else None
+            path = self.root / name
+            if copy is None or not path.is_file():
+                results.append({"schematic": name, "findings": [], "pending": False})
+                continue
+            before = (self.root / checkpoint.BACKUP_DIR / copy).read_text(encoding="utf-8")
+            findings = lint(path.read_text(encoding="utf-8"), before)
+            results.append({"schematic": name, "pending": True,
+                            "findings": [f.to_dict() for f in findings]})  # fmt: skip
+        return {"ok": True, "proposal_id": None, "schematics": results}
+
+    # --- parts and templates ----------------------------------------------------------------
+
+    def list_parts(self, kind: str | None = None) -> dict[str, Any]:
+        """Every part file: id, kind, prefix, the symbol Puffin places, and its parameters."""
+        project = self.project()
+        entries: list[dict[str, Any]] = []
+        for part_id in project.library.ids():
+            try:
+                part = project.library.get(part_id)
+            except PartLoadError as exc:
+                entries.append({"id": part_id, "error": str(exc)})
+                continue
+            if part is None or (kind is not None and part.kind != kind):
+                continue
+            entries.append({
+                "id": part.id, "kind": part.kind, "prefix": part.prefix, "symbol": part.symbol,
+                "parameters": sorted(part.parameters), "pin_ratings": sorted(part.pin_ratings),
+                "library_id": f"PRT-{part.id}",
+            })  # fmt: skip
+        return {"ok": True, "parts": entries}
+
+    def list_templates(self, query: str | None = None, status: str | None = None) -> dict[str, Any]:
+        found = list_templates(self._templates())
+        entries = found["templates"]
+        if status is not None:
+            entries = [e for e in entries if e.get("status") == status]
+        if query:
+            words = query.lower().split()
+            entries = [e for e in entries if all(
+                w in json.dumps(e).lower() for w in words)]  # fmt: skip
+        for entry in entries:
+            if "error" not in entry:
+                entry["library_id"] = f"TPL-{entry['id']}"
+        return {"ok": True, "templates": entries}
 
     def get_template(self, template_id: str) -> dict[str, Any]:
-        return template_detail(self._template(template_id).definition)
+        """The definition, each citation with its Library ID, and the stored layout rendered."""
+        loaded = self._template(template_id)
+        detail = template_detail(loaded.definition)
+        detail["library_id"] = f"TPL-{template_id}"
+        detail["citation_ids"] = {key: f"SRC-{template_id}#{key}"
+                                  for key in loaded.definition.citations}  # fmt: skip
+        detail["layout"] = None
+        if loaded.definition.layout:
+            from puffin.kicad.render import render
+
+            layout = loaded.folder / loaded.definition.layout
+            detail["layout"] = {"file": loaded.definition.layout,
+                                "checked": loaded.layout_checked}  # fmt: skip
+            try:
+                svg, png = render(layout)
+                detail["layout"].update(self._render_refs(svg, png,
+                                        template_id.replace("/", "-") + "-layout"))  # fmt: skip
+            except KiCadCliError as exc:
+                detail["layout"]["render_error"] = str(exc)
+        return detail
 
     def propose_template(
         self,
@@ -727,6 +998,14 @@ class PuffinService:
         response = self.propose_edit(placed.ops, writeback=writeback,
                                      additions=note if writeback else None)  # fmt: skip
         response["template"] = placed.to_dict()
+        response["template"]["citation_ids"] = {
+            key: f"SRC-{template}#{key}" for key in loaded.definition.citations}  # fmt: skip
+        if writeback and response.get("proposal_id"):
+            try:
+                rendered = self.render_schematic(response["proposal_id"])
+                response["render"] = {"svg": rendered["svg"], "png": rendered["png"]}
+            except ToolError as exc:
+                response["render"] = {"error": exc.issue.message}
         response["bom"] = [
             line for line in bom(_after_model(project, placed.ops), library=project.library)
             if any(ref in line["refs"] for ref in (c.ref for c in placed.components))
