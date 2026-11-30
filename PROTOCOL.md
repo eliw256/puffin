@@ -1,6 +1,7 @@
-# The Protocol, v0.2
+# The Protocol, v0.3
 
-Changelog: v0.2 (2026-11-29), run 4's changes 1-5, written on Eli's instruction (quoted in
+Changelog: v0.3 (2026-11-30): §5, `RUN-` names a run, and run reports are messages (Burrow
+decision P4); takes effect when Eli approves the PR that carries it. v0.2 (2026-11-29), run 4's changes 1-5, written on Eli's instruction (quoted in
 docs/REVIEW.md, "Review of run 4"). Under v0.2's own §7 and §8, a protocol change takes effect
 when Eli approves the GitHub PR that carries it. Interim approvals are GitHub PR approvals, and a reviewer's quotation
 is not an approval record (§8); connectivity is shared and reconciled (§4); signature scope
@@ -14,7 +15,7 @@ several kinds of expertise (an engineer, a builder agent, a reviewer agent, spec
 the first project that follows it, and Puffin's own design is an instance of it: a square is a kind
 of rectangle.
 
-Source: Eli's design board "Puffin Nov 28" (docs/design/2026-11-28-board.md). Status: draft v0.2.
+Source: Eli's design board "Puffin Nov 28" (docs/design/2026-11-28-board.md). Status: draft v0.3.
 Changes to this document are themselves proposals and need Eli's approval.
 
 ---
@@ -104,7 +105,8 @@ reports, conversations (channel messages), proposals and their outcomes, design 
 
 **Every item has:**
 - an **ID** with a type prefix: `SRC-` (source extract), `DEC-` (decision), `REV-` (review),
-  `RUN-` (run report), `TST-` (test report), `MSG-` (channel message), `PRP-` (proposal),
+  `RUN-` (a run: a scoped work order; its report is a message), `TST-` (test report),
+  `MSG-` (channel message), `PRP-` (proposal),
   `BRD-` (design board), `TPL-` and `PRT-` (templates and parts, by their existing ids, which
   contain `/`: these IDs are references, not file names);
 - a title, author (person or agent), date, and links to related IDs;

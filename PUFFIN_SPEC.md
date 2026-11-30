@@ -221,7 +221,23 @@ A template is a reviewed subcircuit: a circuit fragment with named **ports**, **
 - Passives (resistor, capacitor, diode/TVS, connector) as managed generic parts with value, rating and footprint; templates (§5.3); new symbols, labels and template blocks written into the schematic in an "incoming" area, verified by `kicad-cli` with the write-back safety rules (lock file, checkpoint, confirm); deterministic layout lint plus a rendered SVG for review. Design note: `docs/M5_AUTHORING.md`.
 - **Accept:** the USB-C sink template (USB 2.0 data into the ESP32-S3 GPIO19/20, CC pull-downs, ESD protection, VBUS to the power net) is instantiated on the example from the UI as one proposal, written into the schematic, verified by `kicad-cli`, passes layout lint, and imports back in sync. It counts as verified only after Eli reviews it.
 
-### M6 — Hardware-in-the-loop
+### M6 — Parts pipeline
+- A documented procedure, then an MCP tool: datasheet PDF → paraphrased, cited extract → part file with pins, functions, flags and ratings → engineer review → `puffin part verify` (content hash and verified status, CLI only, as for templates). On-demand extraction for KiCad library parts via their `Datasheet` links; no bulk ingestion. Replace `example/spi-imu` with the robot's real IMU.
+- **Accept:** a part never added before goes from PDF to a verified part file in one session, with every pin and rating cited by page.
+
+### M7 — Template library: starter set
+- Templates the engineer verifies one at a time: 3.3 V LDO with capacitors; ESP32-S3 minimal support (EN RC, boot button, decoupling); I²C pull-ups; per-pin decoupling; the robot's motor driver and connectors. Template authoring from a datasheet's application circuit. Explicit rating settings: safety factors and derating (PROTOCOL.md §13).
+- **Accept:** the robot mainboard's support circuitry is built from verified templates.
+
+### M8 — Firmware workflow
+- Usages (click a pin, see every firmware line using its define); breakage detection in `check` when a pin change removes or renames a define still in use; `idf.py build`/`flash` from Puffin with errors mapped to pins where possible; a serial monitor view.
+- **Accept:** move a pin on the robot board; Puffin shows the affected code, regenerates, builds and flashes, with no terminal.
+
+### M9 — Firmware design view
+- Block level first: tasks, queues and shared peripherals as a diagram; who accesses a shared resource; timing diagrams from the design (BRD-2026-11-28). Agents draft task skeletons and tests; deterministic code generates the wiring.
+- **Accept:** the robot's inter-MCU UART protocol and IMU task are described in Puffin and their skeletons generated.
+
+### M10 — Hardware-in-the-loop
 - **Serial telemetry:** a tiny firmware-side component (ESP-IDF) that streams structured JSON lines (pin states, register reads, test results) over USB serial; `puffin hil listen` and an MCP tool `hil_read` expose them. The AI can write test firmware that reports results this way, which Puffin then treats as observed truth.
 - **Logic-analyzer check:** `puffin hil capture --net IMU_SCK,IMU_MOSI,IMU_MISO,IMU_CS` via `sigrok-cli` (any sigrok-supported analyzer), decode SPI, and compare against the part's `timing` + `constraints` (clock rate, mode, setup/hold where measurable). Report pass/fail per check with the measured vs. expected values.
 - **Accept:** on a real board, an SPI transaction is captured and checked against the part definition; a deliberately wrong SPI mode is caught and reported.
@@ -309,7 +325,7 @@ are the ones the code uses today.
    block diagram, then implementation with optional AI help. Planned visuals for RTOS behaviour:
    who accesses a shared resource, and timing diagrams.
 7. **Build and flash:** deterministic, with agents helping to write tests.
-8. **Hardware-in-the-loop** (M6): agents check the output with the logic analyzer against the
+8. **Hardware-in-the-loop** (M10): agents check the output with the logic analyzer against the
    datasheets, and the firmware is updated if needed.
 
 ### 12.2 Move a pin

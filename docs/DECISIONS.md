@@ -55,7 +55,8 @@ M5; design note `docs/M5_AUTHORING.md`). This supersedes the narrower scope of 1
   their content hash. Unverified templates and non-template AI additions are always flagged.
   Only the engineer marks a template verified.
 - PCB layout stays out of scope.
-- Milestones renumber: M5 is schematic authoring, hardware-in-the-loop becomes M6.
+- Milestones renumber: M5 is schematic authoring, hardware-in-the-loop becomes M6. (Superseded
+  by "Roadmap and milestone numbering (2026-11-29)" below: HIL is now M10.)
 
 ### Resolutions of the M5 review (2026-11-26)
 
@@ -71,3 +72,31 @@ M5; design note `docs/M5_AUTHORING.md`). This supersedes the narrower scope of 1
   template port binds to an existing unconnected pin, the additions writer adds a stub and label
   at that pin and removes its no-connect marker. It's allowed only when nothing else touches the
   pin end, it's listed in the review, and kicad-cli verifies the result.
+
+## Roadmap and milestone numbering (2026-11-29)
+
+Decided by Eli on 2026-11-29: "Approve all. I like the name Burrow." (quoted in docs/REVIEW.md,
+"Proposed work orders" and "Review of the dev platform design note"). Recorded by the builder;
+this entry takes effect when Eli approves the PR that carries it (PROTOCOL.md v0.2 §7, §8).
+
+- **The roadmap** (docs/ROADMAP.md, BRD-2026-11-29-roadmap) is the guiding plan: a guide, not a
+  contract.
+- **Milestone numbers:** M6 parts pipeline, M7 template starter set, M8 firmware workflow, M9
+  firmware design view, M10 hardware-in-the-loop (formerly M6). PUFFIN_SPEC.md §6 matches.
+- **The M5 plan** (docs/M5_PLAN.md, runs A-D) is approved as written.
+
+## Burrow, the dev platform (2026-11-29)
+
+Decided by Eli on 2026-11-29 (same quotation and status as the entry above). Design note:
+docs/DEV_PLATFORM.md.
+
+| § | Decision | Resolution |
+|---|---|---|
+| P1 | Name | **Burrow** |
+| P2 | Where the code lives | **A `burrow/` package in this repository that never imports `puffin`**; extracted once the formats settle |
+| P3 | UI stack | **Svelte 5 + Vite**, sharing design tokens with Puffin |
+| P4 | Runs | **`runs/RUN-…` records, with reports as messages** (PROTOCOL.md §5 changed to match) |
+| P5 | Unsigned UI answers | **Authorize non-gated run scope only**; gated steps still need the PR approval |
+| P6 | GitHub access | **Unauthenticated read-only reads**, with an optional read-only token |
+| P7 | Order | **Build after M5 Run A** |
+| P8 | REVIEW.md and RUN_REPORT.md | **Generated views during the transition**, then retired |
