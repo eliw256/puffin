@@ -233,3 +233,159 @@ D1-D6 are from docs/PROTOCOL_IMPLEMENTATION.md; recommendations are the reviewer
 - **USB-C template.** Review its citations, optionally apply the layout polish above, then run
   `puffin template verify`.
   Answer: (reminder; Eli's own task, not an agent's)
+
+---
+
+# Review of runs 5 and 6 (reviewer: Claude, chat session), 2026-11-29
+
+How this section works: everything below is PROPOSED. Nothing here is actionable until Eli
+approves it. Under PROTOCOL.md v0.2 a quotation from chat authorizes a run's written scope, never a
+gated step.
+
+## Review
+
+- **Run 5 refused to act on unapproved instructions**, because my recorded approval hadn't landed
+  yet (Eli's editor had overwritten it). That's the protocol working exactly as designed: no
+  approval, no action, and a clear table of what was waiting on what.
+- **The USB-C template is verified** (7cbb8f6), by Eli, with `puffin template verify`. First
+  verified template in the project.
+- **Run 6 did instructions 1-4.** I spot-checked the Library on a scratch copy:
+  `puffin library search "USB-C VBUS diode"` ranks the template and the TI sources first,
+  `library show DEC-11.4` resolves a derived ID, and `template list` shows the template VERIFIED.
+- **v0.2's judgment call is right.** Under v0.2's own rules a protocol change is gated and a
+  quotation can't approve a gated step, so "takes effect when Eli approves the PR that carries it"
+  is the consistent reading.
+
+## Findings that matter
+
+1. **G3 is not a gate yet.** The builder pushes and opens PRs as Eli's own GitHub account
+   (eliw256). Anything holding that token can approve and merge as Eli. Until the builder has its
+   own identity (a separate account or a fine-grained token limited to pushing branches and
+   opening PRs), a PR approval proves nothing. This is the single most important item in this
+   review, and only Eli can fix it.
+2. **The repository is public.** Everything committed is world-readable: run reports (including
+   local paths such as /Users/blu/...), design notes, the board, Library extracts. The extracts are
+   paraphrased facts, which is the right practice for a public repo, but it's worth deciding
+   deliberately rather than by default.
+3. **PR #6 carries all of M4 and M5 at once.** Approving it is also how v0.2 takes effect. That's
+   acceptable this once, because each run was reviewed along the way, but a gate is only as
+   strong as the review behind it, and nobody reviews hundreds of commits in one sitting. From
+   here on: one PR per gated item or per run.
+
+## Proposed instructions (not yet approved)
+
+1. Push the run-6 commits (and this review) to PR #6.
+2. Going forward, open one PR per run on its own branch from main (after PR #6 merges), with the
+   run report as the PR description.
+3. Next product work, M5 steps 6-7 (MCP tools for templates and the UI "Add block" flow), ending
+   with the M5 acceptance test: place the verified USB-C template on U1 from the UI with write-back,
+   review, apply, check, gen. Protocol stage 3 (channel) waits until after M5.
+
+## Decisions for Eli
+
+- **Builder identity.** Create a separate identity for agents (a second GitHub account, or a
+  fine-grained token scoped to this repo with contents write and pull requests write, no admin) and
+  switch the builder's git/gh to it. Then set branch protection on main: require one approving
+  review from Eli (CODEOWNERS), no bypass for the builder. See docs/GITHUB_GATE.md.
+  Answer:
+- **Public or private?** Keep the repo public (paraphrased extracts only, no vendor PDFs, no
+  secrets), or make it private (then check whether your plan supports branch protection on private
+  repos).
+  Answer:
+- **Approve PR #6** after instruction 1, which also makes PROTOCOL.md v0.2 take effect.
+  Answer:
+- **Next work:** M5 steps 6-7 first (reviewer's recommendation), or protocol stage 3 (channel)
+  first?
+  Answer:
+
+---
+
+# Proposed work orders: roadmap, M5 plan, dev platform (reviewer: Claude), 2026-11-29
+
+Everything below is PROPOSED and not actionable until Eli approves it.
+
+New documents placed by the reviewer (uncommitted), each a Library item with front matter:
+- `docs/ROADMAP.md` (BRD-2026-11-29-roadmap): the long-horizon plan. A guide, not a contract.
+- `docs/M5_PLAN.md` (BRD-2026-11-29-m5-plan): runs A-D to finish M5.
+- `docs/DEV_PLATFORM_BRIEF.md` (BRD-2026-11-29-dev-platform): the brief for a protocol-based dev
+  platform (channel, proposals, inbox, agent brief), built as the protocol's second application.
+
+## Instructions
+
+Status: interim approval by Eli, quoted from his chat message of 2026-11-29 (a quotation by the
+reviewer, not an approval record; PROTOCOL.md v0.2 §8): "Approve all. I like the name Burrow." Covers the instructions and
+decisions in this section. Superseded in detail by the next section's work order.
+
+1. Commit the three documents above unchanged.
+2. Execute docs/M5_PLAN.md Run A (MCP tools) and stop, per the plan's ground rules.
+3. Separately, when Eli says so: execute docs/DEV_PLATFORM_BRIEF.md step 1 (design note) and stop.
+
+## Decisions for Eli
+
+- **Roadmap:** accept it as the guiding plan (including renumbering HIL from M6 to M10, which
+  needs a matching spec and DECISIONS update)?
+  Answer: Accepted as the guiding plan, including HIL renumbered to M10 (spec and DECISIONS update via PR, see next section).
+- **M5 plan:** approve runs A-D as written (Run B stops for your visual review)?
+  Answer: Approved, runs A-D as written.
+- **Dev platform:** approve the brief? And order: before, during or after M5? Reviewer
+  recommendation: design note now (it's documentation, in parallel with M5 Run A), build after
+  M5 Run A, so the remaining M5 runs already use the platform.
+  Answer: Approved. Design note done; build after M5 Run A (P7 in the next section).
+
+---
+
+# Review of the dev platform design note, and the next work order (reviewer: Claude), 2026-11-30
+
+## Review of docs/DEV_PLATFORM.md (Burrow)
+
+Strong design. Truth as one file per record with exclusive create and append-only events removes
+the overwrite problem at the root. Burrow never writes "Approved"; it only reads it from GitHub.
+The CLI and MCP refuse `--as eli`; a test enumerates the whole surface for approve/verify/confirm
+paths; the GitHub client is GET-only with no token by default; migration keeps old IDs as aliases;
+the threat model names the hole it can't close and bounds it.
+
+Issues (approved below as amendments to the note):
+1. Until the builder has its own GitHub identity, nothing can reach Approved: PRs are opened as
+   eliw256, and GitHub doesn't let a PR author approve their own PR. The bot identity is a
+   prerequisite for Burrow's gate display, not only for the gate. The UI must say so plainly while
+   it's missing (e.g. "PRs are authored by the engineer's account: approvals impossible").
+2. The sample decision in section c recommends "a fine-grained token scoped to this repository"
+   for the builder identity. That's wrong (it was the reviewer's earlier error): a token on Eli's
+   account still acts as Eli. Change it to "a separate machine account".
+3. Agents can impersonate each other (`--as reviewer` from the builder), which is the
+   rubber-stamp failure. Make it visible: show each record's git provenance (committer identity,
+   or uncommitted) next to its `from:`, and flag a mismatch once the builder commits as the bot.
+4. The reviewer posts from a Linux VM with the repository mounted, not from Claude Code. The
+   `burrow` CLI must work there: no server running, no GitHub token, installable with `uv`, no
+   macOS-only dependencies. Test it on Linux.
+5. Commit docs/REVIEW.md before migrating, so the migration reads committed history.
+
+## Work order
+
+Status: interim approval by Eli, quoted from his chat message of 2026-11-29 (a quotation by the
+reviewer, not an approval record; PROTOCOL.md v0.2 §8): "Approve all. I like the name Burrow."
+Covers decisions P1-P8 with the reviewer's recommendations, the roadmap, the M5 plan, and the
+items below. Gated pieces (DECISIONS entries, protocol changes) still land only when Eli approves
+their PR.
+
+Do these in order, one PR per item where it changes code or gated documents:
+
+1. Commit docs/REVIEW.md, docs/ROADMAP.md, docs/M5_PLAN.md and docs/DEV_PLATFORM_BRIEF.md
+   unchanged.
+2. Record P1-P8 in docs/DEV_PLATFORM.md: P1 name = Burrow; P2 (a) a `burrow/` package in this
+   repo that never imports puffin; P3 (a) Svelte 5 + Vite with shared design tokens; P4 (a) runs
+   as `runs/RUN-...` records with reports as messages; P5 (a) unsigned answers authorize
+   non-gated scope only; P6 (a) unauthenticated GitHub reads, optional read-only token; P7 (a)
+   build after M5 Run A; P8 (a) generated views during the transition, then retire. Apply the five
+   amendments above to the note.
+3. Gated documents, in one PR for Eli's approval: PUFFIN_SPEC.md §6 renumbered per ROADMAP.md
+   (HIL becomes M10, M6-M9 as in the roadmap); DECISIONS.md entries for the roadmap and for Burrow
+   (P1-P8); PROTOCOL.md §5 one-line change for P4 (`RUN-` names a run; reports are messages).
+4. Execute docs/M5_PLAN.md Run A (MCP tools), per its ground rules, with its own PR and report.
+5. Burrow step 2: the static prototype of Inbox, Channel and Proposal page, reusing Puffin's
+   palette, fonts and dithering rules. Then STOP and give Eli the command to open it. His review
+   is the visual spec.
+
+Still open from the runs 5-6 review and only Eli can do them: create the builder's machine account
+and switch the builder to it; branch ruleset and CODEOWNERS on main; public vs private; approving
+PR #6 (which makes PROTOCOL.md v0.2 take effect).
