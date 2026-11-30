@@ -26,7 +26,9 @@ Licence text: `puffin/web/static/licenses/elkjs-LICENSE.md`.
 
 Inter and JetBrains Mono are distributed under the SIL Open Font License 1.1, which requires the
 licence to travel with the font files. Licence texts: `puffin/web/static/licenses/inter-OFL.txt`
-and `puffin/web/static/licenses/jetbrains-mono-OFL.txt`.
+and `puffin/web/static/licenses/jetbrains-mono-OFL.txt`. The Burrow prototype
+(`burrow/web/prototype/fonts/`) carries copies of the same two fonts (latin 400 and 600, woff2)
+with their licence texts beside them.
 
 ## Svelte
 

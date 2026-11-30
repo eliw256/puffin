@@ -710,3 +710,98 @@ have them yet. I changed no GitHub settings.
   protection or a ruleset, CODEOWNERS, and the `gated` label.
 - **The v0.2 changelog wording:** is "takes effect when Eli approves the PR" right, or do you
   consider your quoted message enough for this version?
+
+---
+
+# Run 7 report, 2026-11-30: the dev platform work order
+
+Scope, from Eli in chat: read CLAUDE.md and the newest REVIEW.md section ("Review of the dev
+platform design note, and the next work order", 2026-11-30); do its work order in order, one PR
+per item where it changes code or gated documents; append the reports here; stop after the
+Burrow prototype.
+
+The work order is approved: interim, quoting Eli on 2026-11-29, "Approve all. I like the name
+Burrow." It covers P1–P8, the roadmap, the M5 plan and items 1–5. I did items 1–5 and stopped.
+Nothing is merged, and I changed no GitHub settings.
+
+## PRs
+
+| Item | PR | Branch | Gated? |
+|---|---|---|---|
+| 1–2 | [eliw256/puffin#7](https://github.com/eliw256/puffin/pull/7) | `dev-platform` | No: documentation only |
+| 3 | [eliw256/puffin#8](https://github.com/eliw256/puffin/pull/8) | `gated-roadmap-burrow` | **Yes**: spec §6, DECISIONS, PROTOCOL.md v0.3 |
+| 4 | [eliw256/puffin#9](https://github.com/eliw256/puffin/pull/9) | `m5-run-a` | **Yes, in part**: spec §8 |
+| 5 | this report's PR | `burrow-prototype` | No |
+
+All four PRs branch from `main` (PR #6 is merged) and touch separate files, so they can be
+merged in any order. This report lives only in the item-5 PR, to avoid conflicting appends.
+
+## Item by item
+
+1. **Reviewer documents:** REVIEW.md, ROADMAP.md, M5_PLAN.md and DEV_PLATFORM_BRIEF.md are
+   committed unchanged, in PR #7.
+2. **Decisions and amendments in docs/DEV_PLATFORM.md** (PR #7). P1 is Burrow, and P2–P8 are
+   each option (a). The five amendments are each marked **[amendment N]**:
+   1. No PR can reach Approved while PRs are authored by the engineer's account, and the UI says
+      so plainly.
+   2. The sample builder-identity recommendation is now "a separate machine account".
+   3. Git provenance sits next to each record's `from:`, with a mismatch flag.
+   4. The CLI works on the reviewer's Linux VM: no server, no token, no macOS-only dependencies,
+      tested on Linux.
+   5. The migration refuses an uncommitted REVIEW.md or RUN_REPORT.md.
+3. **Gated documents** (PR #8):
+   - PUFFIN_SPEC.md §6 renumbered: M6 parts pipeline, M7 template starter set, M8 firmware
+     workflow, M9 firmware design view, M10 HIL.
+   - Two DECISIONS.md entries: the roadmap, and Burrow P1–P8.
+   - PROTOCOL.md v0.3: `RUN-` names a run, and run reports are messages (P4).
+   - **How the DECISIONS entries are worded:** "decided by Eli (quoted), recorded by the
+     builder, taking effect when Eli approves this PR". PROTOCOL.md §12 forbids agents from
+     writing decision entries attributed to the engineer, so the PR approval is what makes them
+     Eli's.
+   - The roadmap's M5.5 ("project start and housekeeping") isn't in the spec. The instruction
+     named only HIL and M6–M9; it can be added if Eli wants it.
+4. **M5 Run A** (PR #9). The full report is that PR's description. In short:
+   - Six new read-only MCP tools: templates, renders, lint and parts.
+   - Cited agent additions: `rationale` and resolving `cites` are required, and the result is
+     flagged `unverified-addition`.
+   - `place` ops for items added since the last confirm, linted and kicad-cli verified.
+   - Contract rules 9–13, matched in spec §8.
+   - The MCP and CLI paths write byte-identical results.
+   - Full suite: 634 passed, 2 skipped.
+5. **The Burrow prototype** (`burrow/web/prototype/`): static Inbox, Channel and Proposal page.
+   - **Look:** Puffin's palette, fonts (Inter and JetBrains Mono, copied with their OFL licence
+     texts) and dither rules. Party marks are cool-colour ordered dithers drawn on whole device
+     pixels. Orange outlines and glyphs mark "unsigned (interim)" and "approvals impossible".
+   - **Data:** this repository's real state: open decisions, PRs #7 and #8, run reports.
+   - **Build:** plain HTML, CSS and JS, so **no npm install** and nothing downloaded. The real UI
+     is Svelte 5 (P3).
+   - **Checked in the browser:** fonts load, every dither mark draws, and the console shows no
+     errors. I fixed two layout faults found that way: the filter row wrapping, and the
+     proposal board overflowing at narrow widths.
+
+## Open it
+
+From the repository root, on the `burrow-prototype` branch:
+
+```bash
+python3 -m http.server 5200 --bind 127.0.0.1 --directory burrow/web/prototype
+```
+
+Then visit http://127.0.0.1:5200/: `#inbox` (home), `#channel` and `#proposal`. Your review is
+the visual spec.
+
+## Findings
+
+- **Every PR is still authored by eliw256,** so none can be approved on GitHub, only merged. The
+  prototype's banner states this, as amendment 1 requires.
+- **One stale line in the work order:** "approving PR #6 (which makes PROTOCOL.md v0.2 take
+  effect)" is still listed as open, but PR #6 was merged on 2026-11-29 at 14:07 UTC.
+- **A bug the lint caught in Run A:** the first `place` version missed labels placed partway
+  along a wire, as in Eli's layout. Fixed and tested (details in PR #9).
+
+## Still open, only Eli can do these
+
+- Create the builder's machine account and switch the builder to it.
+- Set the branch ruleset and CODEOWNERS on `main`.
+- Decide public or private.
+- Review the prototype's look.
