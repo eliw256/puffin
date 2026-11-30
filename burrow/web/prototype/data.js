@@ -1,0 +1,61 @@
+// Sample records for the static prototype: shaped like docs/DEV_PLATFORM.md §c, filled with this
+// repository's real state on 2026-11-30 (open decisions, PRs #7 and #8, the run reports).
+// Nothing here is read from disk; the real Burrow reads channel/, runs/ and proposals/.
+window.BURROW = {
+  me: "eli",
+  repo: { branch: "main", head: "8f79353", engineer: "eliw256", builderIdentity: null },
+  parties: {
+    eli: { name: "Eli", role: "engineer" },
+    reviewer: { name: "reviewer", role: "Claude, chat" },
+    builder: { name: "builder", role: "Claude Code" },
+  },
+  prs: [
+    { number: 8, title: "[gated] Spec §6 renumbering, DECISIONS (roadmap, Burrow P1-P8), PROTOCOL.md v0.3",
+      author: "eliw256", gated: true, state: "open", head: "ad7c256", reviews: [], link: "PRP-2026-11-30-builder-gated-roadmap-burrow" },
+    { number: 7, title: "Docs: Burrow design note with decisions P1-P8; reviewer documents",
+      author: "eliw256", gated: false, state: "open", head: "3f6c0e1", reviews: [] },
+  ],
+  messages: [
+    { id: "MSG-2026-11-27-builder-unattended-run-report", from: "builder", to: ["eli"], kind: "report",
+      date: "2026-11-27T17:23Z", commit: "eliw256 · 63837dd", aliases: ["RUN-2026-11-27-unattended-run-report"],
+      re: ["commit:63837dd"], body: "<p>Items 1, 2 and 4–6 done; item 3 done for zener and Schottky only: <code>Device:D_TVS</code> is bidirectional in KiCad 9. Seven open questions for <span class=mention>@eli</span>.</p>" },
+    { id: "MSG-2026-11-29-reviewer-review-of-runs-5-and-6", from: "reviewer", to: ["eli"], kind: "review",
+      date: "2026-11-29T15:10Z", commit: "eliw256 · d1de67f", aliases: ["REV-2026-11-29-review-of-runs-5-and-6-reviewer-claude"],
+      re: ["RUN-2026-11-29-run-5-report-push-pr-and-the-run-4-review", "RUN-2026-11-29-run-6-report-the-approved-run-4"],
+      body: "<p>Run 5 refused to act on unapproved instructions: the protocol working as designed. <b>G3 is not a gate yet</b>: the builder pushes as the engineer's account.</p>",
+      decisions: [
+        { id: "d1", q: "Builder identity: create a separate identity for agents?", options: ["a separate machine account", "keep as is"],
+          rec: "a separate machine account; a token on Eli's account still acts as Eli", answer: null },
+        { id: "d2", q: "Keep the repository public?", options: ["public", "private"],
+          rec: "public, with paraphrased extracts only", answer: null },
+      ] },
+    { id: "MSG-2026-11-29-eli-answer-approve-all", from: "eli", to: ["reviewer", "builder"], kind: "answer",
+      date: "2026-11-29T21:02Z", commit: "eliw256 · imported", imported: true,
+      re: ["MSG-2026-11-29-reviewer-proposed-work-orders#roadmap", "MSG-2026-11-29-reviewer-proposed-work-orders#burrow"],
+      body: "<p>“Approve all. I like the name Burrow.”</p>" },
+    { id: "MSG-2026-11-30-reviewer-review-of-the-dev-platform-design-note", from: "reviewer", to: ["builder"], kind: "work-order",
+      date: "2026-11-30T08:40Z", commit: "eliw256 · ca21f6f", re: ["RUN-2026-11-30-m5-run-a-mcp-tools", "SRC-2026-11-29-dev-platform-design-note"],
+      body: "<p><span class=mention>@builder</span> do the work order in order, one PR per item where it changes code or gated documents; stop after the Burrow prototype.</p>" },
+    { id: "MSG-2026-11-30-builder-m5-run-a-report", from: "builder", to: ["eli", "reviewer"], kind: "report",
+      date: "2026-11-30T23:50Z", commit: "uncommitted", re: ["RUN-2026-11-30-m5-run-a-mcp-tools", "PRP-2026-11-30-builder-m5-run-a"],
+      body: "<p>MCP tools for templates, renders, lint and parts; cited agent additions; <code>place</code> ops. Full suite green. <span class=mention>@eli</span> PR #9 is gated (spec §8).</p>" },
+    { id: "MSG-2026-11-30-builder-progress-note", from: "builder", to: [], kind: "message",
+      date: "2026-11-30T22:10Z", commit: "uncommitted",
+      body: "<p>Receipt: placed the USB-C block from the stored layout on a fixture copy; kicad-cli verified, ERC clean.</p>" },
+  ],
+  runs: [
+    { id: "RUN-2026-11-30-m5-run-a-mcp-tools", title: "M5 Run A: MCP tools", state: "reported", gated: true,
+      authorizedBy: "MSG-2026-11-29-eli-answer-approve-all", pr: 9 },
+    { id: "RUN-2026-11-30-burrow-prototype", title: "Burrow step 2: static prototype", state: "authorized", gated: false,
+      authorizedBy: "MSG-2026-11-29-eli-answer-approve-all" },
+    { id: "RUN-2026-12-01-m5-run-b-add-block-prototype", title: "M5 Run B: Add-block UI prototype", state: "proposed", gated: false },
+  ],
+  proposals: [
+    { id: "PRP-2026-11-30-builder-add-usb-c-block", title: "Place the USB-C sink on U1 (template, write-back)", state: "Proposed", from: "builder" },
+    { id: "PRP-2026-11-30-builder-gated-roadmap-burrow", title: "Spec §6, DECISIONS, PROTOCOL v0.3", state: "Proposed", from: "builder", pr: 8 },
+    { id: "PRP-2026-11-29-builder-esd441-vbus", title: "ESD441 on VBUS", state: "Applied", from: "builder" },
+    { id: "PRP-2026-11-28-builder-tvs0500-option", title: "TVS0500 surge option", state: "Withdrawn", from: "builder" },
+    { id: "PRP-2026-11-27-builder-place-usb-before-layout", title: "Auto-placed USB block (pre-layout)", state: "Stale", from: "builder" },
+    { id: "PRP-2026-11-29-builder-layout-cleanup", title: "Layout label cleanup", state: "Write-back unconfirmed", from: "builder" },
+  ],
+};

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Burrow (prototype)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <nav class="side" aria-label="Burrow">
+      <div class="brand"><span id="brand-mark"></span><div><b>Burrow</b><small>puffin · main @ 8f79353</small></div></div>
+      <a href="#inbox" data-view="inbox">Inbox <span class="count" id="count-inbox"></span></a>
+      <a href="#channel" data-view="channel">Channel</a>
+      <a href="#proposal" data-view="proposal">Proposals <span class="count">2</span></a>
+      <a href="#runs" data-view="runs">Runs</a>
+      <a href="#library" data-view="library">Library</a>
+      <div class="as">Signed in locally as<div class="who" id="who"></div>
+        <div class="fine">This page can't prove who typed: everything you write here is <b>unsigned (interim)</b>.</div></div>
+    </nav>
+    <main id="view" tabindex="-1"></main>
+  </div>
+  <div class="proto-note">Static prototype: sample data, nothing is saved</div>
+  <script src="dither.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
