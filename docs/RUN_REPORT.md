@@ -722,16 +722,17 @@ Burrow prototype.
 
 The work order is approved: interim, quoting Eli on 2026-11-29, "Approve all. I like the name
 Burrow." It covers P1–P8, the roadmap, the M5 plan and items 1–5. I did items 1–5 and stopped.
-Nothing is merged, and I changed no GitHub settings.
+I merged nothing and changed no GitHub settings. Eli merged PRs #7 and #8 during the run
+(2026-11-30, 04:32 and 04:33 UTC); #9 and #10 are open.
 
 ## PRs
 
 | Item | PR | Branch | Gated? |
 |---|---|---|---|
-| 1–2 | [eliw256/puffin#7](https://github.com/eliw256/puffin/pull/7) | `dev-platform` | No: documentation only |
-| 3 | [eliw256/puffin#8](https://github.com/eliw256/puffin/pull/8) | `gated-roadmap-burrow` | **Yes**: spec §6, DECISIONS, PROTOCOL.md v0.3 |
+| 1–2 | [eliw256/puffin#7](https://github.com/eliw256/puffin/pull/7) (merged) | `dev-platform` | No: documentation only |
+| 3 | [eliw256/puffin#8](https://github.com/eliw256/puffin/pull/8) (merged) | `gated-roadmap-burrow` | **Yes**: spec §6, DECISIONS, PROTOCOL.md v0.3 |
 | 4 | [eliw256/puffin#9](https://github.com/eliw256/puffin/pull/9) | `m5-run-a` | **Yes, in part**: spec §8 |
-| 5 | this report's PR | `burrow-prototype` | No |
+| 5 | [eliw256/puffin#10](https://github.com/eliw256/puffin/pull/10) | `burrow-prototype` | No |
 
 All four PRs branch from `main` (PR #6 is merged) and touch separate files, so they can be
 merged in any order. This report lives only in the item-5 PR, to avoid conflicting appends.
@@ -793,9 +794,10 @@ the visual spec.
 ## Findings
 
 - **Every PR is still authored by eliw256,** so none can be approved on GitHub, only merged. The
-  prototype's banner states this, as amendment 1 requires.
+  prototype's banner states this, as amendment 1 requires. #8 (gated) was accepted by merging,
+  as its description said it would have to be.
 - **One stale line in the work order:** "approving PR #6 (which makes PROTOCOL.md v0.2 take
-  effect)" is still listed as open, but PR #6 was merged on 2026-11-29 at 14:07 UTC.
+  effect)" is still listed as open, but PR #6 was merged on 2026-11-29 at 14:29 UTC.
 - **A bug the lint caught in Run A:** the first `place` version missed labels placed partway
   along a wire, as in Eli's layout. Fixed and tested (details in PR #9).
 
